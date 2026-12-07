@@ -1,0 +1,14 @@
+{
+  "name": "futa-digitalpq-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FUTA Digital Past Questions Platform (Frontend + Backend Monorepo)",
+  "scripts": {
+    "postinstall": "npm --prefix frontend install && npm --prefix backend install",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run start:dev",
+    "db:setup": "npm --prefix backend run prisma:generate && npm --prefix backend run prisma:push && npm --prefix backend run prisma:seed",
+    "build:frontend": "npm --prefix frontend run build",
+    "build:backend": "npm --prefix backend run build"
+  }
+}

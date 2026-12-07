@@ -1,0 +1,255 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  CLASS_REP
+  ADMIN
+}
+
+enum Semester {
+  FIRST
+  SECOND
+}
+
+enum UploadType {
+  PAST_QUESTION
+  TEST_QUESTION
+  COURSE_MATERIAL
+}
+
+enum UploadStatus {
+  ACTIVE
+  HIDDEN
+  REMOVED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVOKED
+}
+
+enum ReportReason {
+  WRONG_COURSE
+  WRONG_FILE
+  INAPPROPRIATE
+  SPAM
+}
+
+enum ReportStatus {
+  PENDING
+  RESOLVED_REMOVED
+  DISMISSED
+}
+
+enum OtpPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model School {
+  id          String       @id @default(uuid())
+  name        String       @unique
+  code        String       @unique
+  departments Department[]
+  users       User[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Department {
+  id               String            @id @default(uuid())
+  schoolId         String
+  school           School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  name             String
+  code             String            @unique
+  courses          Course[]
+  users            User[]
+  classRepRequests ClassRepRequest[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
+}
+
+model Course {
+  id           String     @id @default(uuid())
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  name         String
+  code         String     @unique
+  level        Int        // 200, 300, 400, 500
+  semester     Semester
+  creditUnits  Int
+  uploads      Upload[]
+  bookmarks    Bookmark[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([departmentId, level, semester])
+  @@index([code])
+  @@index([level])
+}
+
+model User {
+  id                String            @id @default(uuid())
+  name              String
+  email             String            @unique
+  passwordHash      String?
+  googleId          String?           @unique
+  matricNumber      String?           @unique
+  schoolId          String?
+  school            School?           @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  departmentId      String?
+  department        Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  level             Int?              // 200, 300, 400, 500
+  role              Role              @default(STUDENT)
+  isVerified        Boolean           @default(false)
+  isBanned          Boolean           @default(false)
+  isUploadSuspended Boolean           @default(false)
+  failedLoginCount  Int               @default(0)
+  lockedUntil       DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  classRepRequests  ClassRepRequest[] @relation("UserRequests")
+  reviewedRequests  ClassRepRequest[] @relation("ReviewedByAdmin")
+  uploads           Upload[]
+  reports           Report[]
+  bookmarks         Bookmark[]
+  downloadLogs      DownloadLog[]
+  otps              Otp[]
+  refreshTokens     RefreshToken[]
+
+  @@index([role])
+  @@index([departmentId, level])
+}
+
+model ClassRepRequest {
+  id           String        @id @default(uuid())
+  userId       String
+  user         User          @relation("UserRequests", fields: [userId], references: [id], onDelete: Cascade)
+  fullName     String
+  matricNumber String
+  phone        String
+  departmentId String
+  department   Department    @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  level        Int
+  session      String        // e.g. "2023/2024"
+  proofUrl     String?
+  note         String?
+  status       RequestStatus @default(PENDING)
+  reviewedBy   String?
+  reviewer     User?         @relation("ReviewedByAdmin", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  reason       String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([userId, status])
+  @@index([status])
+}
+
+model Upload {
+  id           String        @id @default(uuid())
+  courseId     String
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  uploaderId   String
+  uploader     User          @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  type         UploadType
+  session      String        // e.g. "2023/2024"
+  semester     Semester
+  title        String
+  testNumber   Int?          // optional for TEST_QUESTION
+  fileUrl      String
+  fileHash     String        @unique // SHA-256 hash
+  fileSize     Int
+  mimeType     String
+  views        Int           @default(0)
+  downloads    Int           @default(0)
+  uploaderIp   String?
+  status       UploadStatus  @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  reports      Report[]
+  downloadLogs DownloadLog[]
+
+  @@index([courseId, session, semester, type])
+  @@index([uploaderId])
+  @@index([status])
+  @@index([type, session])
+}
+
+model Report {
+  id         String       @id @default(uuid())
+  uploadId   String
+  upload     Upload       @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  reporterId String
+  reporter   User         @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  reason     ReportReason
+  details    String?
+  status     ReportStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([uploadId, reporterId])
+  @@index([uploadId, status])
+  @@index([status])
+}
+
+model Bookmark {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, courseId])
+  @@index([userId])
+}
+
+model DownloadLog {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  uploadId  String
+  upload    Upload   @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([uploadId])
+}
+
+model Otp {
+  id        String     @id @default(uuid())
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  purpose   OtpPurpose
+  expiresAt DateTime
+  attempts  Int        @default(0)
+  createdAt DateTime   @default(now())
+
+  @@index([userId, purpose])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
