@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   ClassRepRequestItem,
   Course,
@@ -16,19 +16,12 @@ import {
   UploadType,
   User,
 } from '../lib/types';
-import {
-  INITIAL_CLASS_REP_REQUESTS,
-  INITIAL_COURSES,
-  INITIAL_REPORTS,
-  INITIAL_SCHOOLS,
-  INITIAL_UPLOADS,
-  INITIAL_USERS,
-} from '../lib/futa-data';
-import { computeFilesSha256 } from '../lib/hash';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
+const ACCESS_TOKEN_KEY = 'futa_digitalpq_access_token';
+const REFRESH_TOKEN_KEY = 'futa_digitalpq_refresh_token';
 
-interface DuplicateConflictError {
+export interface DuplicateConflictError {
   isDuplicate: true;
   code: 'DUPLICATE_FILE_HASH' | 'DUPLICATE_PAST_QUESTION_METADATA';
   message: string;
@@ -44,13 +37,49 @@ interface DuplicateConflictError {
   };
 }
 
+export interface AdminStatsData {
+  overview: {
+    totalUsers: number;
+    totalClassReps: number;
+    totalUploads: number;
+    activeUploads: number;
+    hiddenUploads: number;
+    totalDownloads: number;
+    totalViews: number;
+    pendingClassRepRequests: number;
+    pendingReports: number;
+    totalCourses: number;
+    coursesWithPastQuestion: number;
+    coveragePercentage: number;
+  };
+  topCourses: Array<{
+    id: string;
+    code: string;
+    name: string;
+    department: string;
+    uploadCount: number;
+    totalDownloads: number;
+  }>;
+  uploadsPerDepartment: Array<{
+    id: string;
+    code: string;
+    name: string;
+    schoolCode: string;
+    courseCount: number;
+    uploadCount: number;
+  }>;
+}
+
 interface PlatformContextValue {
   // Auth state
+  isAuthLoading: boolean;
   currentUser: User | null;
   needsProfileCompletion: boolean;
   pendingVerificationEmail: string | null;
-  lastGeneratedOtp: string | null;
-  login: (email: string, password: string) => Promise<{ success: boolean; message?: string; needsOtp?: boolean }>;
+  login: (
+    email: string,
+    password: string,
+  ) => Promise<{ success: boolean; message?: string; needsOtp?: boolean }>;
   register: (payload: {
     name: string;
     email: string;
@@ -59,37 +88,68 @@ interface PlatformContextValue {
     departmentId: string;
     level: 200 | 300 | 400 | 500;
     password: string;
-  }) => Promise<{ success: boolean; message: string; otpPreview?: string }>;
+  }) => Promise<{ success: boolean; message: string }>;
   verifyOtp: (email: string, code: string) => Promise<{ success: boolean; message: string }>;
-  resendOtp: (email: string) => Promise<{ success: boolean; message: string; otpPreview?: string }>;
-  googleSignIn: (email?: string, name?: string) => Promise<{ success: boolean; needsProfile: boolean }>;
+  resendOtp: (email: string) => Promise<{ success: boolean; message: string }>;
+  googleSignIn: (
+    idToken?: string,
+    email?: string,
+    name?: string,
+  ) => Promise<{ success: boolean; message?: string; needsProfile?: boolean }>;
   completeProfile: (payload: {
     matricNumber: string;
     schoolId: string;
     departmentId: string;
     level: 200 | 300 | 400 | 500;
   }) => Promise<{ success: boolean; message: string }>;
-  forgotPassword: (email: string) => Promise<{ success: boolean; message: string; otpPreview?: string }>;
-  resetPassword: (email: string, code: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; message: string }>;
-  switchDemoRole: (role: Role) => void;
-  logout: () => void;
+  forgotPassword: (email: string) => Promise<{ success: boolean; message: string }>;
+  resetPassword: (
+    email: string,
+    code: string,
+    newPassword: string,
+  ) => Promise<{ success: boolean; message: string }>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<{ success: boolean; message: string }>;
+  logout: () => Promise<void>;
 
-  // Academic Hierarchy & Courses
+  // Live Backend Data
   schools: School[];
   departments: Department[];
   courses: Course[];
-  uploads: UploadItem[];
+  bookmarkedCourses: Course[];
   bookmarks: string[];
+  myUploads: UploadItem[];
+  myUploadStats: { totalUploads: number; totalViews: number; totalDownloads: number };
   recentDownloads: DownloadLogItem[];
-  classRepRequests: ClassRepRequestItem[];
-  reports: ReportItem[];
-  users: User[];
+  myClassRepRequests: ClassRepRequestItem[];
+
+  // Admin Live Data
+  adminStats: AdminStatsData | null;
+  adminClassRepRequests: ClassRepRequestItem[];
+  adminReports: ReportItem[];
+  adminUsers: User[];
+  adminUploads: UploadItem[];
 
   // Actions
-  toggleBookmark: (courseId: string) => void;
-  recordPreview: (uploadId: string) => void;
-  recordDownload: (uploadId: string) => void;
+  refreshAllData: () => Promise<void>;
+  fetchCourseDetail: (
+    courseId: string,
+    sessionFilter?: string,
+  ) => Promise<{
+    course: Course;
+    grouped: {
+      pastQuestions: UploadItem[];
+      testQuestions: UploadItem[];
+      courseMaterials: UploadItem[];
+    };
+    totalUploads: number;
+    availableSessions: string[];
+  } | null>;
+  toggleBookmark: (courseId: string) => Promise<void>;
+  recordPreview: (uploadId: string) => Promise<void>;
+  recordDownload: (uploadId: string) => Promise<void>;
   submitClassRepRequest: (payload: {
     fullName: string;
     matricNumber: string;
@@ -123,9 +183,15 @@ interface PlatformContextValue {
   }>;
   updateUploadMetadata: (
     uploadId: string,
-    payload: { title: string; session: string; semester: Semester; type: UploadType; testNumber?: number },
-  ) => void;
-  deleteUpload: (uploadId: string) => void;
+    payload: {
+      title: string;
+      session: string;
+      semester: Semester;
+      type: UploadType;
+      testNumber?: number;
+    },
+  ) => Promise<{ success: boolean; message: string }>;
+  deleteUpload: (uploadId: string) => Promise<{ success: boolean; message: string }>;
   reportUpload: (
     uploadId: string,
     reason: ReportReason,
@@ -135,14 +201,21 @@ interface PlatformContextValue {
     uploadId: string,
     action: 'REMOVE_CONTENT' | 'DISMISS_REPORTS',
     suspendUploader?: boolean,
-  ) => void;
+  ) => Promise<{ success: boolean; message: string }>;
   updateUserModeration: (
     userId: string,
     payload: { role?: Role; isBanned?: boolean; isUploadSuspended?: boolean },
-  ) => void;
-  setUploadStatus: (uploadId: string, status: UploadStatus) => void;
-  createSchool: (code: string, name: string) => { success: boolean; message: string };
-  createDepartment: (schoolId: string, code: string, name: string) => { success: boolean; message: string };
+  ) => Promise<{ success: boolean; message: string }>;
+  setUploadStatus: (
+    uploadId: string,
+    status: UploadStatus,
+  ) => Promise<{ success: boolean; message: string }>;
+  createSchool: (code: string, name: string) => Promise<{ success: boolean; message: string }>;
+  createDepartment: (
+    schoolId: string,
+    code: string,
+    name: string,
+  ) => Promise<{ success: boolean; message: string }>;
   createCourse: (payload: {
     departmentId: string;
     code: string;
@@ -150,48 +223,38 @@ interface PlatformContextValue {
     level: 200 | 300 | 400 | 500;
     semester: Semester;
     creditUnits: number;
-  }) => { success: boolean; message: string };
-  deleteCourse: (courseId: string) => void;
+  }) => Promise<{ success: boolean; message: string }>;
+  deleteCourse: (courseId: string) => Promise<{ success: boolean; message: string }>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | undefined>(undefined);
 
 export function PlatformProvider({ children }: { children: React.ReactNode }) {
-  const [schools, setSchools] = useState<School[]>(INITIAL_SCHOOLS);
-  const [courses, setCourses] = useState<Course[]>(INITIAL_COURSES);
-  const [uploads, setUploads] = useState<UploadItem[]>(INITIAL_UPLOADS);
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
-  const [classRepRequests, setClassRepRequests] = useState<ClassRepRequestItem[]>(
-    INITIAL_CLASS_REP_REQUESTS,
-  );
-  const [reports, setReports] = useState<ReportItem[]>(INITIAL_REPORTS);
-  const [bookmarks, setBookmarks] = useState<string[]>(['crs-csc201', 'crs-csc301', 'crs-csc305']);
-  const [recentDownloads, setRecentDownloads] = useState<DownloadLogItem[]>([
-    {
-      id: 'dl-1',
-      userId: 'usr-std-1',
-      uploadId: 'upl-1',
-      createdAt: '2026-12-05T18:20:00Z',
-      upload: INITIAL_UPLOADS[0],
-    },
-    {
-      id: 'dl-2',
-      userId: 'usr-std-1',
-      uploadId: 'upl-4',
-      createdAt: '2026-12-04T15:10:00Z',
-      upload: INITIAL_UPLOADS[3],
-    },
-  ]);
-
-  const [currentUser, setCurrentUser] = useState<User | null>(INITIAL_USERS[1]); // Default to Class Rep so user can immediately explore student + upload features, or switch roles anytime
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [needsProfileCompletion, setNeedsProfileCompletion] = useState(false);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
-  const [lastGeneratedOtp, setLastGeneratedOtp] = useState<string | null>(null);
-  const [otpStore, setOtpStore] = useState<
-    Record<string, { code: string; expiresAt: number; attempts: number; cooldownUntil: number }>
-  >({});
 
-  // Flatten all departments with school info
+  // Live backend state (zero hardcoded fallback data)
+  const [schools, setSchools] = useState<School[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [bookmarkedCourses, setBookmarkedCourses] = useState<Course[]>([]);
+  const [myUploads, setMyUploads] = useState<UploadItem[]>([]);
+  const [myUploadStats, setMyUploadStats] = useState({
+    totalUploads: 0,
+    totalViews: 0,
+    totalDownloads: 0,
+  });
+  const [recentDownloads, setRecentDownloads] = useState<DownloadLogItem[]>([]);
+  const [myClassRepRequests, setMyClassRepRequests] = useState<ClassRepRequestItem[]>([]);
+
+  // Admin state
+  const [adminStats, setAdminStats] = useState<AdminStatsData | null>(null);
+  const [adminClassRepRequests, setAdminClassRepRequests] = useState<ClassRepRequestItem[]>([]);
+  const [adminReports, setAdminReports] = useState<ReportItem[]>([]);
+  const [adminUsers, setAdminUsers] = useState<User[]>([]);
+  const [adminUploads, setAdminUploads] = useState<UploadItem[]>([]);
+
   const departments: Department[] = schools.flatMap((s) =>
     (s.departments || []).map((d) => ({
       ...d,
@@ -199,60 +262,240 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     })),
   );
 
-  // Hydrate current user with school & department objects
-  const enrichUser = (u: User | null): User | null => {
-    if (!u) return null;
-    const school = schools.find((s) => s.id === u.schoolId) || null;
-    const department = departments.find((d) => d.id === u.departmentId) || null;
-    return { ...u, school, department };
+  const bookmarks = bookmarkedCourses.map((c) => c.id);
+
+  const getToken = () =>
+    typeof window !== 'undefined' ? localStorage.getItem(ACCESS_TOKEN_KEY) : null;
+
+  const setTokens = (accessToken: string, refreshToken?: string) => {
+    if (typeof window === 'undefined') return;
+    localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+    if (refreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+    }
   };
 
-  // Attempt background sync with NestJS API if running
-  useEffect(() => {
-    fetch(`${API_BASE}/academic/structure`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setSchools(data);
-        }
-      })
-      .catch(() => {
-        // Offline / standalone frontend mode uses INITIAL_SCHOOLS seamlessly
+  const clearTokens = () => {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  };
+
+  const apiFetch = useCallback(
+    async (endpoint: string, options: RequestInit = {}): Promise<Response> => {
+      const token = getToken();
+      const headers = new Headers(options.headers || {});
+      if (token) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        ...options,
+        headers,
       });
+
+      // Attempt token refresh on 401
+      if (res.status === 401 && typeof window !== 'undefined') {
+        const storedRefresh = localStorage.getItem(REFRESH_TOKEN_KEY);
+        if (storedRefresh && !endpoint.startsWith('/auth/')) {
+          const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: storedRefresh }),
+          });
+          if (refreshRes.ok) {
+            const data = await refreshRes.json();
+            setTokens(data.accessToken, data.refreshToken);
+            headers.set('Authorization', `Bearer ${data.accessToken}`);
+            return fetch(`${API_BASE}${endpoint}`, {
+              ...options,
+              headers,
+            });
+          } else {
+            clearTokens();
+            setCurrentUser(null);
+          }
+        }
+      }
+
+      return res;
+    },
+    [],
+  );
+
+  const fetchStructure = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/academic/structure`);
+      if (res.ok) {
+        const data = await res.json();
+        setSchools(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Backend unreachable
+    }
   }, []);
 
+  const refreshUserData = useCallback(
+    async (user: User) => {
+      await fetchStructure();
+
+      // Load courses, bookmarks, recent downloads
+      const [coursesRes, bookmarksRes, downloadsRes] = await Promise.all([
+        apiFetch('/academic/courses?limit=100'),
+        apiFetch('/academic/bookmarks?limit=100'),
+        apiFetch('/academic/recent-downloads?limit=20'),
+      ]);
+
+      if (coursesRes.ok) {
+        const cData = await coursesRes.json();
+        setCourses(cData.data || []);
+      }
+      if (bookmarksRes.ok) {
+        const bData = await bookmarksRes.json();
+        setBookmarkedCourses(bData.data || []);
+      }
+      if (downloadsRes.ok) {
+        const dData = await downloadsRes.json();
+        setRecentDownloads(dData.data || []);
+      }
+
+      if (user.role === 'STUDENT' || user.role === 'CLASS_REP') {
+        const reqRes = await apiFetch('/class-rep/requests/me');
+        if (reqRes.ok) {
+          setMyClassRepRequests(await reqRes.json());
+        }
+      }
+
+      if (user.role === 'CLASS_REP' || user.role === 'ADMIN') {
+        const mineRes = await apiFetch('/uploads/mine?limit=100');
+        if (mineRes.ok) {
+          const mData = await mineRes.json();
+          setMyUploads(mData.data || []);
+          if (mData.stats) setMyUploadStats(mData.stats);
+        }
+      }
+
+      if (user.role === 'ADMIN') {
+        const [statsRes, reqQueueRes, repQueueRes, usersRes, allUploadsRes] = await Promise.all([
+          apiFetch('/admin/stats'),
+          apiFetch('/class-rep/requests?limit=100'),
+          apiFetch('/admin/reports?limit=100'),
+          apiFetch('/admin/users?limit=100'),
+          apiFetch('/admin/uploads?limit=100'),
+        ]);
+
+        if (statsRes.ok) setAdminStats(await statsRes.json());
+        if (reqQueueRes.ok) {
+          const rq = await reqQueueRes.json();
+          setAdminClassRepRequests(rq.data || []);
+        }
+        if (repQueueRes.ok) {
+          const rp = await repQueueRes.json();
+          setAdminReports(rp.data || []);
+        }
+        if (usersRes.ok) {
+          const us = await usersRes.json();
+          setAdminUsers(us.data || []);
+        }
+        if (allUploadsRes.ok) {
+          const up = await allUploadsRes.json();
+          setAdminUploads(up.data || []);
+        }
+      }
+    },
+    [apiFetch, fetchStructure],
+  );
+
+  const refreshAllData = useCallback(async () => {
+    if (currentUser) {
+      await refreshUserData(currentUser);
+    } else {
+      await fetchStructure();
+    }
+  }, [currentUser, refreshUserData, fetchStructure]);
+
+  // Initial boot: fetch seeded Schools/Departments for Registration form & check existing JWT session
+  useEffect(() => {
+    let mounted = true;
+    async function init() {
+      await fetchStructure();
+      const token = getToken();
+      if (!token) {
+        if (mounted) setIsAuthLoading(false);
+        return;
+      }
+      try {
+        const res = await apiFetch('/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (mounted) {
+            setCurrentUser(data.user);
+            setNeedsProfileCompletion(Boolean(data.needsProfileCompletion));
+          }
+          await refreshUserData(data.user);
+        } else {
+          clearTokens();
+          if (mounted) setCurrentUser(null);
+        }
+      } catch {
+        // Keep logged out if backend not reachable
+      } finally {
+        if (mounted) setIsAuthLoading(false);
+      }
+    }
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, [apiFetch, fetchStructure, refreshUserData]);
+
+  const extractErrorMessage = async (res: Response, fallback: string): Promise<string> => {
+    try {
+      const body = await res.json();
+      if (Array.isArray(body.message)) return body.message.join(', ');
+      if (typeof body.message === 'string') return body.message;
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
   const login = async (email: string, password: string) => {
-    const normalized = email.trim().toLowerCase();
-    const found = users.find((u) => u.email.toLowerCase() === normalized);
+    try {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
 
-    if (!found) {
-      return { success: false, message: 'Invalid email or password.' };
-    }
-    if (found.isBanned) {
+      if (!res.ok) {
+        const msg = await extractErrorMessage(res, 'Invalid email or password.');
+        const needsOtp = msg.includes('UNVERIFIED_ACCOUNT');
+        if (needsOtp) {
+          setPendingVerificationEmail(email.trim().toLowerCase());
+        }
+        return {
+          success: false,
+          needsOtp,
+          message: msg.replace('UNVERIFIED_ACCOUNT: ', ''),
+        };
+      }
+
+      const data = await res.json();
+      setTokens(data.accessToken, data.refreshToken);
+      setCurrentUser(data.user);
+      setNeedsProfileCompletion(Boolean(data.needsProfileCompletion));
+      await refreshUserData(data.user);
+      return { success: true };
+    } catch {
       return {
         success: false,
-        message: 'Your account has been suspended by a platform administrator.',
+        message: 'Unable to reach the backend server. Please verify the API is running.',
       };
     }
-    if (!found.isVerified) {
-      setPendingVerificationEmail(found.email);
-      return {
-        success: false,
-        needsOtp: true,
-        message: 'Your account is not yet verified. Please enter the 6-digit OTP sent to your email.',
-      };
-    }
-    if (!password || password.length < 4) {
-      return { success: false, message: 'Invalid email or password.' };
-    }
-
-    setCurrentUser(enrichUser(found));
-    const missingProfile =
-      found.role !== 'ADMIN' &&
-      (!found.matricNumber || !found.schoolId || !found.departmentId || !found.level);
-    setNeedsProfileCompletion(Boolean(missingProfile));
-
-    return { success: true };
   };
 
   const register = async (payload: {
@@ -264,171 +507,124 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     level: 200 | 300 | 400 | 500;
     password: string;
   }) => {
-    const normalizedEmail = payload.email.trim().toLowerCase();
-    const normalizedMatric = payload.matricNumber.trim().toUpperCase();
+    try {
+      const res = await fetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-    if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
-      return { success: false, message: 'An account with this email already exists.' };
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Registration failed.'),
+        };
+      }
+
+      const data = await res.json();
+      setPendingVerificationEmail(payload.email.trim().toLowerCase());
+      return {
+        success: true,
+        message: data.message || 'Registration successful. Check your email for the 6-digit OTP.',
+      };
+    } catch {
+      return {
+        success: false,
+        message: 'Unable to reach the backend server. Please verify the API is running.',
+      };
     }
-    if (users.some((u) => u.matricNumber?.toUpperCase() === normalizedMatric)) {
-      return { success: false, message: 'An account with this matric number already exists.' };
-    }
-
-    const newUser: User = {
-      id: `usr-${Date.now()}`,
-      name: payload.name.trim(),
-      email: normalizedEmail,
-      matricNumber: normalizedMatric,
-      schoolId: payload.schoolId,
-      departmentId: payload.departmentId,
-      level: payload.level,
-      role: 'STUDENT',
-      isVerified: false,
-      isBanned: false,
-      isUploadSuspended: false,
-      createdAt: new Date().toISOString(),
-    };
-
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    setUsers((prev) => [newUser, ...prev]);
-    setOtpStore((prev) => ({
-      ...prev,
-      [normalizedEmail]: {
-        code: otpCode,
-        expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes (FR-2)
-        attempts: 0,
-        cooldownUntil: Date.now() + 60 * 1000, // 60 seconds cooldown (FR-2)
-      },
-    }));
-    setPendingVerificationEmail(normalizedEmail);
-    setLastGeneratedOtp(otpCode);
-
-    return {
-      success: true,
-      message: `Registration successful! A 6-digit OTP has been sent to ${normalizedEmail} (expires in 10 minutes).`,
-      otpPreview: otpCode,
-    };
   };
 
   const verifyOtp = async (email: string, code: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const record = otpStore[normalizedEmail];
+    try {
+      const res = await fetch(`${API_BASE}/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      });
 
-    if (!record) {
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'OTP verification failed.'),
+        };
+      }
+
+      const data = await res.json();
+      setTokens(data.accessToken, data.refreshToken);
+      setCurrentUser(data.user);
+      setPendingVerificationEmail(null);
+      await refreshUserData(data.user);
+      return {
+        success: true,
+        message: data.message || 'Email verified successfully.',
+      };
+    } catch {
       return {
         success: false,
-        message: 'No active OTP found for this email. Please request a new code.',
+        message: 'Unable to reach the backend server.',
       };
     }
-
-    if (Date.now() > record.expiresAt) {
-      return {
-        success: false,
-        message: 'This OTP has expired (10-minute limit). Please request a new OTP.',
-      };
-    }
-
-    if (record.attempts >= 5) {
-      return {
-        success: false,
-        message: 'Maximum of 5 OTP attempts exceeded. Please request a new code.',
-      };
-    }
-
-    if (record.code !== code.trim()) {
-      const nextAttempts = record.attempts + 1;
-      setOtpStore((prev) => ({
-        ...prev,
-        [normalizedEmail]: { ...record, attempts: nextAttempts },
-      }));
-      return {
-        success: false,
-        message: `Invalid 6-digit OTP code. ${Math.max(0, 5 - nextAttempts)} attempt(s) remaining.`,
-      };
-    }
-
-    // Mark user verified
-    let verifiedUser: User | null = null;
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.email.toLowerCase() === normalizedEmail) {
-          verifiedUser = { ...u, isVerified: true };
-          return verifiedUser;
-        }
-        return u;
-      }),
-    );
-
-    if (verifiedUser) {
-      setCurrentUser(enrichUser(verifiedUser));
-    }
-    setPendingVerificationEmail(null);
-    setLastGeneratedOtp(null);
-
-    return {
-      success: true,
-      message: 'Email verified! Welcome to FUTA Digital Past Questions.',
-    };
   };
 
   const resendOtp = async (email: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const existing = otpStore[normalizedEmail];
+    try {
+      const res = await fetch(`${API_BASE}/auth/resend-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
 
-    if (existing && Date.now() < existing.cooldownUntil) {
-      const secondsLeft = Math.ceil((existing.cooldownUntil - Date.now()) / 1000);
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Could not resend OTP.'),
+        };
+      }
+
+      const data = await res.json();
+      return {
+        success: true,
+        message: data.message || 'A new 6-digit OTP has been sent to your email.',
+      };
+    } catch {
       return {
         success: false,
-        message: `Please wait ${secondsLeft}s before requesting another OTP (60s cooldown).`,
+        message: 'Unable to reach the backend server.',
       };
     }
-
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    setOtpStore((prev) => ({
-      ...prev,
-      [normalizedEmail]: {
-        code: otpCode,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-        attempts: 0,
-        cooldownUntil: Date.now() + 60 * 1000,
-      },
-    }));
-    setLastGeneratedOtp(otpCode);
-
-    return {
-      success: true,
-      message: 'A new 6-digit OTP has been sent to your email.',
-      otpPreview: otpCode,
-    };
   };
 
-  const googleSignIn = async (email?: string, name?: string) => {
-    const targetEmail = (email || 'futa.google.student@futa.edu.ng').trim().toLowerCase();
-    const targetName = (name || 'Temitope Babatunde').trim();
+  const googleSignIn = async (idToken?: string, email?: string, name?: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken, email, name }),
+      });
 
-    let user = users.find((u) => u.email.toLowerCase() === targetEmail);
-    if (!user) {
-      user = {
-        id: `usr-google-${Date.now()}`,
-        name: targetName,
-        email: targetEmail,
-        role: 'STUDENT',
-        isVerified: true, // FR-4: Google sign-in marks email verified automatically
-        isBanned: false,
-        isUploadSuspended: false,
-        createdAt: new Date().toISOString(),
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Google sign-in failed.'),
+        };
+      }
+
+      const data = await res.json();
+      setTokens(data.accessToken, data.refreshToken);
+      setCurrentUser(data.user);
+      setNeedsProfileCompletion(Boolean(data.needsProfileCompletion));
+      await refreshUserData(data.user);
+      return {
+        success: true,
+        needsProfile: Boolean(data.needsProfileCompletion),
       };
-      setUsers((prev) => [user!, ...prev]);
+    } catch {
+      return {
+        success: false,
+        message: 'Unable to reach the backend server.',
+      };
     }
-
-    const needsProfile =
-      user.role !== 'ADMIN' &&
-      (!user.matricNumber || !user.schoolId || !user.departmentId || !user.level);
-
-    setCurrentUser(enrichUser(user));
-    setNeedsProfileCompletion(Boolean(needsProfile));
-
-    return { success: true, needsProfile: Boolean(needsProfile) };
   };
 
   const completeProfile = async (payload: {
@@ -437,128 +633,161 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     departmentId: string;
     level: 200 | 300 | 400 | 500;
   }) => {
-    if (!currentUser) {
-      return { success: false, message: 'Not signed in.' };
-    }
+    try {
+      const res = await apiFetch('/auth/complete-profile', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
 
-    const normalizedMatric = payload.matricNumber.trim().toUpperCase();
-    const conflict = users.find(
-      (u) => u.id !== currentUser.id && u.matricNumber?.toUpperCase() === normalizedMatric,
-    );
-    if (conflict) {
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Failed to save profile.'),
+        };
+      }
+
+      const data = await res.json();
+      setCurrentUser(data.user);
+      setNeedsProfileCompletion(false);
+      await refreshUserData(data.user);
       return {
-        success: false,
-        message: 'This matric number is already registered to another student.',
+        success: true,
+        message: data.message || 'Profile completed.',
       };
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
     }
-
-    const updatedUser: User = {
-      ...currentUser,
-      matricNumber: normalizedMatric,
-      schoolId: payload.schoolId,
-      departmentId: payload.departmentId,
-      level: payload.level,
-    };
-
-    setUsers((prev) => prev.map((u) => (u.id === currentUser.id ? updatedUser : u)));
-    setCurrentUser(enrichUser(updatedUser));
-    setNeedsProfileCompletion(false);
-
-    return { success: true, message: 'Profile completed! You now have full access.' };
   };
 
   const forgotPassword = async (email: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-    setOtpStore((prev) => ({
-      ...prev,
-      [normalizedEmail]: {
-        code: otpCode,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-        attempts: 0,
-        cooldownUntil: Date.now() + 60 * 1000,
-      },
-    }));
-    setLastGeneratedOtp(otpCode);
+    try {
+      const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
 
-    return {
-      success: true,
-      message: 'A 6-digit password reset code has been sent to your email.',
-      otpPreview: otpCode,
-    };
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Failed to send reset code.'),
+        };
+      }
+
+      const data = await res.json();
+      return {
+        success: true,
+        message: data.message || 'Password reset code sent to your email.',
+      };
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
+    }
   };
 
   const resetPassword = async (email: string, code: string, newPassword: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const record = otpStore[normalizedEmail];
-    if (!record || record.code !== code.trim()) {
-      return { success: false, message: 'Invalid or expired reset code.' };
+    try {
+      const res = await fetch(`${API_BASE}/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code, newPassword }),
+      });
+
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Failed to reset password.'),
+        };
+      }
+
+      const data = await res.json();
+      return {
+        success: true,
+        message: data.message || 'Password reset successfully.',
+      };
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
     }
-    if (newPassword.length < 8) {
-      return { success: false, message: 'Password must be at least 8 characters.' };
-    }
-    setLastGeneratedOtp(null);
-    return {
-      success: true,
-      message: 'Password reset successfully. You can now sign in with your new password.',
-    };
   };
 
   const changePassword = async (currentPassword: string, newPassword: string) => {
-    if (!currentPassword) {
-      return { success: false, message: 'Please enter your current password.' };
-    }
-    if (newPassword.length < 8) {
-      return { success: false, message: 'New password must be at least 8 characters.' };
-    }
-    return { success: true, message: 'Your password has been updated successfully.' };
-  };
+    try {
+      const res = await apiFetch('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
 
-  const switchDemoRole = (role: Role) => {
-    const match = users.find((u) => u.role === role) || INITIAL_USERS.find((u) => u.role === role);
-    if (match) {
-      setCurrentUser(enrichUser(match));
-      setNeedsProfileCompletion(false);
-    }
-  };
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Failed to change password.'),
+        };
+      }
 
-  const logout = () => {
-    setCurrentUser(null);
-    setNeedsProfileCompletion(false);
-  };
-
-  const toggleBookmark = (courseId: string) => {
-    setBookmarks((prev) =>
-      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [courseId, ...prev],
-    );
-    setCourses((prev) =>
-      prev.map((c) => (c.id === courseId ? { ...c, isBookmarked: !c.isBookmarked } : c)),
-    );
-  };
-
-  const recordPreview = (uploadId: string) => {
-    setUploads((prev) =>
-      prev.map((u) => (u.id === uploadId ? { ...u, views: u.views + 1 } : u)),
-    );
-  };
-
-  const recordDownload = (uploadId: string) => {
-    const target = uploads.find((u) => u.id === uploadId);
-    if (!target) return;
-
-    setUploads((prev) =>
-      prev.map((u) => (u.id === uploadId ? { ...u, downloads: u.downloads + 1 } : u)),
-    );
-
-    if (currentUser) {
-      const logItem: DownloadLogItem = {
-        id: `dl-${Date.now()}`,
-        userId: currentUser.id,
-        uploadId,
-        createdAt: new Date().toISOString(),
-        upload: { ...target, downloads: target.downloads + 1 },
+      const data = await res.json();
+      return {
+        success: true,
+        message: data.message || 'Password updated successfully.',
       };
-      setRecentDownloads((prev) => [logItem, ...prev.filter((d) => d.uploadId !== uploadId)]);
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
+    }
+  };
+
+  const logout = async () => {
+    try {
+      const refreshToken =
+        typeof window !== 'undefined' ? localStorage.getItem(REFRESH_TOKEN_KEY) : undefined;
+      await apiFetch('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // Ignore logout network error
+    } finally {
+      clearTokens();
+      setCurrentUser(null);
+      setNeedsProfileCompletion(false);
+      setCourses([]);
+      setBookmarkedCourses([]);
+      setMyUploads([]);
+      setRecentDownloads([]);
+      setMyClassRepRequests([]);
+      setAdminStats(null);
+    }
+  };
+
+  const fetchCourseDetail = async (courseId: string, sessionFilter?: string) => {
+    try {
+      const query = sessionFilter && sessionFilter !== 'ALL' ? `?session=${encodeURIComponent(sessionFilter)}` : '';
+      const res = await apiFetch(`/academic/courses/${courseId}${query}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  };
+
+  const toggleBookmark = async (courseId: string) => {
+    const res = await apiFetch(`/academic/courses/${courseId}/bookmark`, {
+      method: 'POST',
+    });
+    if (res.ok && currentUser) {
+      await refreshUserData(currentUser);
+    }
+  };
+
+  const recordPreview = async (uploadId: string) => {
+    await apiFetch(`/uploads/${uploadId}/preview`, { method: 'POST' });
+  };
+
+  const recordDownload = async (uploadId: string) => {
+    await apiFetch(`/uploads/${uploadId}/download`, { method: 'POST' });
+    if (currentUser) {
+      const downloadsRes = await apiFetch('/academic/recent-downloads?limit=20');
+      if (downloadsRes.ok) {
+        const dData = await downloadsRes.json();
+        setRecentDownloads(dData.data || []);
+      }
     }
   };
 
@@ -572,47 +801,38 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     note?: string;
     proofFile?: File | null;
   }) => {
-    if (!currentUser) {
-      return { success: false, message: 'Please sign in first.' };
-    }
+    try {
+      const formData = new FormData();
+      formData.append('fullName', payload.fullName);
+      formData.append('matricNumber', payload.matricNumber);
+      formData.append('phone', payload.phone);
+      formData.append('departmentId', payload.departmentId);
+      formData.append('level', String(payload.level));
+      formData.append('session', payload.session);
+      if (payload.note) formData.append('note', payload.note);
+      if (payload.proofFile) formData.append('proof', payload.proofFile);
 
-    // FR-17: One pending request per student. Rejected students can resubmit.
-    const existingPending = classRepRequests.find(
-      (r) => r.userId === currentUser.id && r.status === 'PENDING',
-    );
-    if (existingPending) {
+      const res = await apiFetch('/class-rep/requests', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        return {
+          success: false,
+          message: await extractErrorMessage(res, 'Could not submit Class Rep request.'),
+        };
+      }
+
+      const data = await res.json();
+      if (currentUser) await refreshUserData(currentUser);
       return {
-        success: false,
-        message: 'You already have a pending Class Representative request in the review queue.',
+        success: true,
+        message: data.message || 'Class Representative application submitted.',
       };
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
     }
-
-    const proofUrl = payload.proofFile ? URL.createObjectURL(payload.proofFile) : null;
-    const dept = departments.find((d) => d.id === payload.departmentId);
-
-    const newReq: ClassRepRequestItem = {
-      id: `req-${Date.now()}`,
-      userId: currentUser.id,
-      fullName: payload.fullName.trim(),
-      matricNumber: payload.matricNumber.trim().toUpperCase(),
-      phone: payload.phone.trim(),
-      departmentId: payload.departmentId,
-      level: payload.level,
-      session: payload.session,
-      proofUrl,
-      note: payload.note?.trim() || null,
-      status: 'PENDING',
-      createdAt: new Date().toISOString(),
-      department: dept,
-      user: currentUser,
-    };
-
-    setClassRepRequests((prev) => [newReq, ...prev]);
-    return {
-      success: true,
-      message:
-        'Class Representative application submitted! You will receive an email once an administrator reviews your request.',
-    };
   };
 
   const reviewClassRepRequest = async (
@@ -620,59 +840,39 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     decision: 'APPROVED' | 'REJECTED',
     reason?: string,
   ) => {
-    const req = classRepRequests.find((r) => r.id === requestId);
-    if (!req) {
-      return { success: false, message: 'Request not found.' };
+    const res = await apiFetch(`/class-rep/requests/${requestId}/review`, {
+      method: 'PATCH',
+      body: JSON.stringify({ decision, reason }),
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not review request.'),
+      };
     }
 
-    setClassRepRequests((prev) =>
-      prev.map((r) =>
-        r.id === requestId
-          ? {
-              ...r,
-              status: decision,
-              reason: reason?.trim() || null,
-            }
-          : r,
-      ),
-    );
-
-    if (decision === 'APPROVED') {
-      setUsers((prev) =>
-        prev.map((u) => (u.id === req.userId ? { ...u, role: 'CLASS_REP' } : u)),
-      );
-      if (currentUser?.id === req.userId) {
-        setCurrentUser((prev) => (prev ? { ...prev, role: 'CLASS_REP' } : null));
-      }
-    }
-
-    return {
-      success: true,
-      message:
-        decision === 'APPROVED'
-          ? `Approved! ${req.fullName} has been promoted to Class Representative and notified via email.`
-          : `Request from ${req.fullName} was rejected and notification email queued.`,
-    };
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: data.message };
   };
 
   const revokeClassRep = async (userId: string, reason?: string) => {
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, role: 'STUDENT' } : u)),
-    );
-    setClassRepRequests((prev) =>
-      prev.map((r) =>
-        r.userId === userId && r.status === 'APPROVED'
-          ? { ...r, status: 'REVOKED', reason: reason || 'Revoked by administrator' }
-          : r,
-      ),
-    );
-    if (currentUser?.id === userId) {
-      setCurrentUser((prev) => (prev ? { ...prev, role: 'STUDENT' } : null));
+    const res = await apiFetch(`/class-rep/users/${userId}/revoke`, {
+      method: 'PATCH',
+      body: JSON.stringify({ reason }),
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not revoke Class Rep status.'),
+      };
     }
-    return {
-      success: true,
-      message: 'Class Representative status revoked and notification email sent.',
-    };
+
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: data.message };
   };
 
   const createUpload = async (payload: {
@@ -685,356 +885,210 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     files: File[];
     adminOverride?: boolean;
   }) => {
-    if (!currentUser || (currentUser.role !== 'CLASS_REP' && currentUser.role !== 'ADMIN')) {
-      return {
-        success: false,
-        message: 'Only authorised Class Representatives or Administrators can upload materials (FR-20).',
-      };
-    }
-
-    if (currentUser.isUploadSuspended) {
-      return {
-        success: false,
-        message: 'Your upload privileges have been suspended by an administrator.',
-      };
-    }
-
-    if (!payload.files || payload.files.length === 0) {
-      return { success: false, message: 'Please select at least one file.' };
-    }
-
-    // FR-23: Validate file types & 10 MB size limit
-    const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.docx', '.pptx'];
-    for (const f of payload.files) {
-      const lower = f.name.toLowerCase();
-      if (!allowedExts.some((ext) => lower.endsWith(ext))) {
-        return {
-          success: false,
-          message: `File "${f.name}" is not supported. Allowed types: PDF, JPG, PNG, DOCX, PPTX.`,
-        };
+    try {
+      const formData = new FormData();
+      formData.append('courseId', payload.courseId);
+      formData.append('type', payload.type);
+      formData.append('session', payload.session);
+      formData.append('semester', payload.semester);
+      if (payload.title) formData.append('title', payload.title);
+      if (payload.testNumber) formData.append('testNumber', String(payload.testNumber));
+      if (payload.adminOverride) formData.append('adminOverride', 'true');
+      for (const file of payload.files) {
+        formData.append('files', file);
       }
-      if (f.size > 10 * 1024 * 1024) {
-        return {
-          success: false,
-          message: `File "${f.name}" exceeds the 10 MB maximum file size limit (FR-23).`,
-        };
-      }
-    }
 
-    if (payload.files.length > 1) {
-      const allImages = payload.files.every((f) =>
-        ['.jpg', '.jpeg', '.png'].some((ext) => f.name.toLowerCase().endsWith(ext)),
-      );
-      if (!allImages) {
-        return {
-          success: false,
-          message:
-            'Multiple files can only be uploaded together when combining multiple images (JPG/PNG) into one PDF (FR-23).',
-        };
-      }
-    }
+      const res = await apiFetch('/uploads', {
+        method: 'POST',
+        body: formData,
+      });
 
-    const course = courses.find((c) => c.id === payload.courseId);
-    if (!course) {
-      return { success: false, message: 'Selected course not found.' };
-    }
-
-    if (payload.type === 'COURSE_MATERIAL' && !payload.title?.trim()) {
-      return { success: false, message: 'Course Materials require a title (FR-22).' };
-    }
-
-    // FR-25 (1): Compute SHA-256 hash of the file(s)
-    const fileHash = await computeFilesSha256(payload.files);
-
-    const existingByHash = uploads.find(
-      (u) => u.fileHash === fileHash && u.status !== 'REMOVED',
-    );
-    if (existingByHash) {
-      const existingCourse = courses.find((c) => c.id === existingByHash.courseId);
-      return {
-        success: false,
-        message: `Duplicate file blocked (SHA-256 hash match). This exact file is already published under ${existingCourse?.code || 'a course'}.`,
-        conflict: {
-          isDuplicate: true as const,
-          code: 'DUPLICATE_FILE_HASH' as const,
-          message: `SHA-256 hash (${fileHash.slice(0, 12)}...) matches an existing file on the platform.`,
-          existingItem: {
-            id: existingByHash.id,
-            title: existingByHash.title,
-            courseId: existingByHash.courseId,
-            courseCode: existingCourse?.code || 'COURSE',
-            session: existingByHash.session,
-            semester: existingByHash.semester,
-            type: existingByHash.type,
-            fileUrl: existingByHash.fileUrl,
-          },
-        },
-      };
-    }
-
-    // FR-25 (2): For past questions, enforce uniqueness on course + session + semester + type
-    if (payload.type === 'PAST_QUESTION') {
-      const canOverride = currentUser.role === 'ADMIN' && payload.adminOverride;
-      if (!canOverride) {
-        const existingPq = uploads.find(
-          (u) =>
-            u.courseId === payload.courseId &&
-            u.session === payload.session &&
-            u.semester === payload.semester &&
-            u.type === 'PAST_QUESTION' &&
-            u.status !== 'REMOVED',
-        );
-        if (existingPq) {
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        if (res.status === 409 && errBody.existingItem) {
           return {
             success: false,
-            message: `A Past Question for ${course.code} (${payload.session}, ${payload.semester === 'FIRST' ? 'First' : 'Second'} Semester) already exists.`,
+            message: errBody.message || 'Duplicate upload blocked.',
             conflict: {
               isDuplicate: true as const,
-              code: 'DUPLICATE_PAST_QUESTION_METADATA' as const,
-              message: `Uniqueness rule (course + session + semester + Past Question) matched existing item "${existingPq.title}".`,
-              existingItem: {
-                id: existingPq.id,
-                title: existingPq.title,
-                courseId: existingPq.courseId,
-                courseCode: course.code,
-                session: existingPq.session,
-                semester: existingPq.semester,
-                type: existingPq.type,
-                fileUrl: existingPq.fileUrl,
-              },
+              code: errBody.code || 'DUPLICATE_FILE_HASH',
+              message: errBody.message,
+              existingItem: errBody.existingItem,
             },
           };
         }
+        return {
+          success: false,
+          message:
+            (Array.isArray(errBody.message) ? errBody.message.join(', ') : errBody.message) ||
+            'Upload failed.',
+        };
       }
+
+      const data = await res.json();
+      if (currentUser) await refreshUserData(currentUser);
+      return {
+        success: true,
+        message: data.message || 'Upload published immediately!',
+        upload: data.upload,
+      };
+    } catch {
+      return { success: false, message: 'Unable to reach the backend server.' };
     }
-
-    const totalSize = payload.files.reduce((sum, f) => sum + f.size, 0);
-    const isCombinedPdf = payload.files.length > 1;
-    const mimeType = isCombinedPdf
-      ? 'application/pdf'
-      : payload.files[0].type || 'application/pdf';
-    const fileUrl = URL.createObjectURL(payload.files[0]);
-
-    const computedTitle =
-      payload.title?.trim() ||
-      (payload.type === 'PAST_QUESTION'
-        ? `${course.code} ${payload.semester === 'FIRST' ? 'First' : 'Second'} Semester Past Question (${payload.session})`
-        : `${course.code} Test ${payload.testNumber || 1} Question (${payload.session})`);
-
-    const newUpload: UploadItem = {
-      id: `upl-${Date.now()}`,
-      courseId: payload.courseId,
-      uploaderId: currentUser.id,
-      type: payload.type,
-      session: payload.session,
-      semester: payload.semester,
-      title: computedTitle,
-      testNumber: payload.testNumber || null,
-      fileUrl,
-      fileHash,
-      fileSize: totalSize,
-      mimeType,
-      views: 1,
-      downloads: 0,
-      status: 'ACTIVE', // FR-24: Immediate publish
-      createdAt: new Date().toISOString(),
-      course,
-      uploader: {
-        id: currentUser.id,
-        name: currentUser.name,
-        email: currentUser.email,
-        matricNumber: currentUser.matricNumber || undefined,
-        role: currentUser.role,
-      },
-    };
-
-    setUploads((prev) => [newUpload, ...prev]);
-
-    return {
-      success: true,
-      message: isCombinedPdf
-        ? `Combined ${payload.files.length} images into a single PDF and published immediately!`
-        : 'Upload verified (unique SHA-256) and published live immediately!',
-      upload: newUpload,
-    };
   };
 
-  const updateUploadMetadata = (
+  const updateUploadMetadata = async (
     uploadId: string,
-    payload: { title: string; session: string; semester: Semester; type: UploadType; testNumber?: number },
+    payload: {
+      title: string;
+      session: string;
+      semester: Semester;
+      type: UploadType;
+      testNumber?: number;
+    },
   ) => {
-    setUploads((prev) =>
-      prev.map((u) =>
-        u.id === uploadId
-          ? {
-              ...u,
-              title: payload.title.trim(),
-              session: payload.session,
-              semester: payload.semester,
-              type: payload.type,
-              testNumber: payload.testNumber || null,
-            }
-          : u,
-      ),
-    );
+    const res = await apiFetch(`/uploads/${uploadId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not update upload metadata.'),
+      };
+    }
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: 'Upload metadata updated.' };
   };
 
-  const deleteUpload = (uploadId: string) => {
-    setUploads((prev) => prev.filter((u) => u.id !== uploadId));
+  const deleteUpload = async (uploadId: string) => {
+    const res = await apiFetch(`/uploads/${uploadId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not delete upload.'),
+      };
+    }
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: 'Upload deleted.' };
   };
 
   const reportUpload = async (uploadId: string, reason: ReportReason, details?: string) => {
-    if (!currentUser) {
-      return { success: false, message: 'Please sign in to report content.' };
-    }
+    const res = await apiFetch(`/uploads/${uploadId}/report`, {
+      method: 'POST',
+      body: JSON.stringify({ reason, details }),
+    });
 
-    const duplicateReport = reports.find(
-      (r) => r.uploadId === uploadId && r.reporterId === currentUser.id && r.status === 'PENDING',
-    );
-    if (duplicateReport) {
+    if (!res.ok) {
       return {
         success: false,
-        message: 'You have already submitted a report for this item.',
+        message: await extractErrorMessage(res, 'Could not submit report.'),
       };
     }
 
-    const newReport: ReportItem = {
-      id: `rep-${Date.now()}`,
-      uploadId,
-      reporterId: currentUser.id,
-      reason,
-      details: details?.trim() || null,
-      status: 'PENDING',
-      createdAt: new Date().toISOString(),
-      reporter: {
-        id: currentUser.id,
-        name: currentUser.name,
-        email: currentUser.email,
-        matricNumber: currentUser.matricNumber || undefined,
-      },
-    };
-
-    const nextReports = [newReport, ...reports];
-    setReports(nextReports);
-
-    // FR-29: Items reaching a report threshold (3 distinct reports) are automatically hidden pending admin review
-    const pendingForUpload = nextReports.filter(
-      (r) => r.uploadId === uploadId && r.status === 'PENDING',
-    );
-    const autoHidden = pendingForUpload.length >= 3;
-
-    if (autoHidden) {
-      setUploads((prev) =>
-        prev.map((u) => (u.id === uploadId && u.status === 'ACTIVE' ? { ...u, status: 'HIDDEN' } : u)),
-      );
-    }
-
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
     return {
       success: true,
-      autoHidden,
-      message: autoHidden
-        ? 'Report recorded. This item has now reached 3 distinct reports and has been automatically hidden pending administrator review (FR-29).'
-        : `Report submitted to the admin moderation queue (${pendingForUpload.length}/3 reports towards auto-hide threshold).`,
+      message: data.message,
+      autoHidden: data.autoHidden,
     };
   };
 
-  const resolveReport = (
+  const resolveReport = async (
     uploadId: string,
     action: 'REMOVE_CONTENT' | 'DISMISS_REPORTS',
     suspendUploader?: boolean,
   ) => {
-    const targetUpload = uploads.find((u) => u.id === uploadId);
-    if (action === 'REMOVE_CONTENT') {
-      setUploads((prev) =>
-        prev.map((u) => (u.id === uploadId ? { ...u, status: 'REMOVED' } : u)),
-      );
-      setReports((prev) =>
-        prev.map((r) =>
-          r.uploadId === uploadId && r.status === 'PENDING'
-            ? { ...r, status: 'RESOLVED_REMOVED' }
-            : r,
-        ),
-      );
-      if (suspendUploader && targetUpload) {
-        setUsers((prev) =>
-          prev.map((u) =>
-            u.id === targetUpload.uploaderId ? { ...u, isUploadSuspended: true } : u,
-          ),
-        );
-      }
-    } else {
-      setUploads((prev) =>
-        prev.map((u) => (u.id === uploadId ? { ...u, status: 'ACTIVE' } : u)),
-      );
-      setReports((prev) =>
-        prev.map((r) =>
-          r.uploadId === uploadId && r.status === 'PENDING' ? { ...r, status: 'DISMISSED' } : r,
-        ),
-      );
+    const res = await apiFetch(`/admin/uploads/${uploadId}/resolve-reports`, {
+      method: 'POST',
+      body: JSON.stringify({ action, suspendUploader }),
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not resolve report.'),
+      };
     }
+
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: data.message };
   };
 
-  const updateUserModeration = (
+  const updateUserModeration = async (
     userId: string,
     payload: { role?: Role; isBanned?: boolean; isUploadSuspended?: boolean },
   ) => {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              ...(payload.role !== undefined ? { role: payload.role } : {}),
-              ...(payload.isBanned !== undefined ? { isBanned: payload.isBanned } : {}),
-              ...(payload.isUploadSuspended !== undefined
-                ? { isUploadSuspended: payload.isUploadSuspended }
-                : {}),
-            }
-          : u,
-      ),
-    );
-  };
+    const res = await apiFetch(`/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
 
-  const setUploadStatus = (uploadId: string, status: UploadStatus) => {
-    setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, status } : u)));
-  };
-
-  const createSchool = (code: string, name: string) => {
-    const cleanCode = code.trim().toUpperCase();
-    if (schools.some((s) => s.code.toUpperCase() === cleanCode)) {
-      return { success: false, message: `School ${cleanCode} already exists.` };
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not update user.'),
+      };
     }
-    const newSchool: School = {
-      id: `sch-${Date.now()}`,
-      code: cleanCode,
-      name: name.trim(),
-      departments: [],
-    };
-    setSchools((prev) => [...prev, newSchool]);
-    return { success: true, message: `School ${cleanCode} added to seed data.` };
+
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: data.message };
   };
 
-  const createDepartment = (schoolId: string, code: string, name: string) => {
-    const cleanCode = code.trim().toUpperCase();
-    if (departments.some((d) => d.code.toUpperCase() === cleanCode)) {
-      return { success: false, message: `Department ${cleanCode} already exists.` };
+  const setUploadStatus = async (uploadId: string, status: UploadStatus) => {
+    const res = await apiFetch(`/admin/uploads/${uploadId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not update upload status.'),
+      };
     }
-    const newDept: Department = {
-      id: `dept-${Date.now()}`,
-      schoolId,
-      code: cleanCode,
-      name: name.trim(),
-    };
-    setSchools((prev) =>
-      prev.map((s) =>
-        s.id === schoolId
-          ? { ...s, departments: [...(s.departments || []), newDept] }
-          : s,
-      ),
-    );
-    return { success: true, message: `Department ${cleanCode} added.` };
+
+    const data = await res.json();
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: data.message };
   };
 
-  const createCourse = (payload: {
+  const createSchool = async (code: string, name: string) => {
+    const res = await apiFetch('/academic/schools', {
+      method: 'POST',
+      body: JSON.stringify({ code, name }),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not create school.'),
+      };
+    }
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: `School ${code.toUpperCase()} added to database.` };
+  };
+
+  const createDepartment = async (schoolId: string, code: string, name: string) => {
+    const res = await apiFetch('/academic/departments', {
+      method: 'POST',
+      body: JSON.stringify({ schoolId, code, name }),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not create department.'),
+      };
+    }
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: `Department ${code.toUpperCase()} added to database.` };
+  };
+
+  const createCourse = async (payload: {
     departmentId: string;
     code: string;
     name: string;
@@ -1042,36 +1096,41 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     semester: Semester;
     creditUnits: number;
   }) => {
-    const cleanCode = payload.code.trim().toUpperCase();
-    if (courses.some((c) => c.code.toUpperCase() === cleanCode)) {
-      return { success: false, message: `Course ${cleanCode} already exists.` };
+    const res = await apiFetch('/academic/courses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not create course.'),
+      };
     }
-    const newCourse: Course = {
-      id: `crs-${Date.now()}`,
-      departmentId: payload.departmentId,
-      code: cleanCode,
-      name: payload.name.trim(),
-      level: payload.level,
-      semester: payload.semester,
-      creditUnits: payload.creditUnits,
-      activeUploadCount: 0,
-      isBookmarked: false,
-    };
-    setCourses((prev) => [...prev, newCourse]);
-    return { success: true, message: `Course ${cleanCode} created.` };
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: `Course ${payload.code.toUpperCase()} added to database.` };
   };
 
-  const deleteCourse = (courseId: string) => {
-    setCourses((prev) => prev.filter((c) => c.id !== courseId));
+  const deleteCourse = async (courseId: string) => {
+    const res = await apiFetch(`/academic/courses/${courseId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        message: await extractErrorMessage(res, 'Could not delete course.'),
+      };
+    }
+    if (currentUser) await refreshUserData(currentUser);
+    return { success: true, message: 'Course deleted from database.' };
   };
 
   return (
     <PlatformContext.Provider
       value={{
+        isAuthLoading,
         currentUser,
         needsProfileCompletion,
         pendingVerificationEmail,
-        lastGeneratedOtp,
         login,
         register,
         verifyOtp,
@@ -1081,17 +1140,23 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         forgotPassword,
         resetPassword,
         changePassword,
-        switchDemoRole,
         logout,
         schools,
         departments,
         courses,
-        uploads,
+        bookmarkedCourses,
         bookmarks,
+        myUploads,
+        myUploadStats,
         recentDownloads,
-        classRepRequests,
-        reports,
-        users,
+        myClassRepRequests,
+        adminStats,
+        adminClassRepRequests,
+        adminReports,
+        adminUsers,
+        adminUploads,
+        refreshAllData,
+        fetchCourseDetail,
         toggleBookmark,
         recordPreview,
         recordDownload,

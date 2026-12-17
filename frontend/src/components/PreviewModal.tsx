@@ -15,7 +15,8 @@ interface PreviewModalProps {
 export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewModalProps) {
   if (!upload) return null;
 
-  const isPdf = upload.mimeType === 'application/pdf' || upload.fileUrl.toLowerCase().endsWith('.pdf');
+  const isPdf =
+    upload.mimeType === 'application/pdf' || upload.fileUrl.toLowerCase().endsWith('.pdf');
   const isImage = upload.mimeType.startsWith('image/');
 
   return (
@@ -25,8 +26,7 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
       aria-modal="true"
       aria-labelledby="preview-modal-title"
     >
-      <div className="flex h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200">
-        {/* Top Bar */}
+      <div className="flex h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -72,8 +72,7 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
           </div>
         </div>
 
-        {/* Preview Canvas (FR-13: PDFs and images can be previewed in-browser) */}
-        <div className="relative flex-1 bg-slate-900/95 overflow-auto flex items-center justify-center">
+        <div className="relative flex flex-1 items-center justify-center overflow-auto bg-slate-900/95">
           {isPdf ? (
             <iframe
               src={upload.fileUrl}
@@ -92,8 +91,9 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
               <FileText className="mx-auto h-14 w-14 text-futa-300" />
               <h4 className="mt-4 text-lg font-semibold">Document Ready for Download</h4>
               <p className="mt-2 text-xs text-slate-300">
-                In-browser preview is supported for PDF and image files (FR-13). This file is a{' '}
-                <code className="rounded bg-slate-800 px-1.5 py-0.5">{upload.mimeType}</code> document.
+                In-browser preview supports PDF and image files. Click below to download this{' '}
+                <code className="rounded bg-slate-800 px-1.5 py-0.5">{upload.mimeType}</code>{' '}
+                document directly.
               </p>
               <button
                 type="button"
@@ -101,21 +101,17 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
                 className="mt-5 inline-flex items-center gap-2 rounded-xl bg-futa-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-futa-500"
               >
                 <Download className="h-4 w-4" />
-                Download via CDN
+                Download File
               </button>
             </div>
           )}
         </div>
 
-        {/* Footer Audit Info */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-500 sm:px-6">
           <div className="flex items-center gap-3">
             <span>
-              Uploaded by <strong className="text-slate-700">{upload.uploader?.name || 'Class Rep'}</strong>
-            </span>
-            <span>•</span>
-            <span className="font-mono text-[11px]" title="SHA-256 Integrity Fingerprint">
-              SHA-256: {upload.fileHash.slice(0, 16)}…
+              Uploaded by{' '}
+              <strong className="text-slate-700">{upload.uploader?.name || 'Class Rep'}</strong>
             </span>
           </div>
           <div className="flex items-center gap-4">

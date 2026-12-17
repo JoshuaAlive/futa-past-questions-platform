@@ -83,7 +83,6 @@ npm run dev
 ```
 The Next.js web app runs on `http://localhost:3000`.
 
-### Default Seeded Accounts
-- **Admin**: `admin@futa.edu.ng` / `Admin@Futa2026!`
-- **Class Rep**: `classrep.csc@futa.edu.ng` / `Student@Futa2026!`
-- **Student**: `student.csc@futa.edu.ng` / `Student@Futa2026!`
+### Portals & Routes
+- **Student & Class Rep Portal**: `http://localhost:3000/` (Sign In / Sign Up first; Class Reps automatically see **Upload Materials** once approved)
+- **Admin Portal**: `http://localhost:3000/admin` (Strictly isolated for `ADMIN` users; configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env`)

@@ -37,15 +37,20 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
   const { reportUpload } = usePlatform();
   const [reason, setReason] = useState<ReportReason>('WRONG_COURSE');
   const [details, setDetails] = useState('');
-  const [feedback, setFeedback] = useState<{ success: boolean; message: string; autoHidden?: boolean } | null>(
-    null,
-  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    success: boolean;
+    message: string;
+    autoHidden?: boolean;
+  } | null>(null);
 
   if (!upload) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSubmitting(true);
     const res = await reportUpload(upload.id, reason, details);
+    setIsSubmitting(false);
     setFeedback(res);
   };
 
@@ -55,11 +60,11 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl border border-slate-200">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <div className="flex items-center gap-2 text-rose-700">
             <Flag className="h-5 w-5" />
-            <h3 className="font-bold text-slate-900">Report Content (FR-27)</h3>
+            <h3 className="font-bold text-slate-900">Report Content</h3>
           </div>
           <button
             type="button"
@@ -71,7 +76,7 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
         </div>
 
         <div className="p-5">
-          <div className="mb-4 rounded-xl bg-slate-50 p-3 border border-slate-200/80">
+          <div className="mb-4 rounded-xl border border-slate-200/80 bg-slate-50 p-3">
             <p className="text-xs font-medium text-slate-500">Reporting Item:</p>
             <p className="mt-0.5 text-sm font-semibold text-slate-900">{upload.title}</p>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -82,24 +87,24 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
           {feedback ? (
             <div className="space-y-4">
               <div
-                className={`rounded-xl p-4 border ${
+                className={`rounded-xl border p-4 ${
                   feedback.success
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
                 }`}
               >
                 <div className="flex items-start gap-3">
                   {feedback.success ? (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 mt-0.5" />
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
                   ) : (
-                    <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 mt-0.5" />
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
                   )}
                   <div className="text-sm">
                     <p className="font-semibold">
                       {feedback.autoHidden
-                        ? 'Auto-Hide Threshold Reached (3 Reports)'
+                        ? 'Item Hidden Pending Review'
                         : feedback.success
-                          ? 'Report Queued for Admin Review'
+                          ? 'Report Submitted'
                           : 'Notice'}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed">{feedback.message}</p>
@@ -157,15 +162,10 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
                   rows={2}
                   value={details}
                   onChange={(e) => setDetails(e.target.value)}
-                  placeholder="E.g. This is actually MTS 202 Second Semester, not MTS 201..."
+                  placeholder="Provide any helpful context for the moderators..."
                   className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-futa-600 focus:outline-none"
                 />
               </div>
-
-              <p className="text-[11px] text-slate-500">
-                Note: Items reaching 3 distinct student reports are automatically hidden pending
-                administrator review (FR-29).
-              </p>
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
@@ -177,9 +177,10 @@ export function ReportModal({ upload, onClose }: ReportModalProps) {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
+                  disabled={isSubmitting}
+                  className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                 >
-                  Submit Report
+                  {isSubmitting ? 'Submitting...' : 'Submit Report'}
                 </button>
               </div>
             </form>

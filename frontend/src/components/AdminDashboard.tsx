@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertOctagon,
   BarChart3,
@@ -38,10 +38,11 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
     schools,
     departments,
     courses,
-    uploads,
-    users,
-    classRepRequests,
-    reports,
+    adminStats,
+    adminClassRepRequests,
+    adminReports,
+    adminUsers,
+    adminUploads,
     reviewClassRepRequest,
     revokeClassRep,
     resolveReport,
@@ -58,13 +59,13 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
   const [contentSearch, setContentSearch] = useState('');
   const [reviewReasons, setReviewReasons] = useState<Record<string, string>>({});
 
-  // Seed Data Manager forms (FR-9)
+  // Seed Data Manager forms
   const [newSchoolCode, setNewSchoolCode] = useState('');
   const [newSchoolName, setNewSchoolName] = useState('');
-  const [newDeptSchoolId, setNewDeptSchoolId] = useState(schools[0]?.id || '');
+  const [newDeptSchoolId, setNewDeptSchoolId] = useState('');
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
-  const [newCourseDeptId, setNewCourseDeptId] = useState(departments[0]?.id || '');
+  const [newCourseDeptId, setNewCourseDeptId] = useState('');
   const [newCourseCode, setNewCourseCode] = useState('');
   const [newCourseName, setNewCourseName] = useState('');
   const [newCourseLevel, setNewCourseLevel] = useState<200 | 300 | 400 | 500>(200);
@@ -72,42 +73,32 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
   const [newCourseUnits, setNewCourseUnits] = useState(3);
   const [seedFeedback, setSeedFeedback] = useState<string | null>(null);
 
-  // Analytics calculations (Section 7.7 & Section 11)
-  const activeUploads = uploads.filter((u) => u.status === 'ACTIVE');
-  const hiddenUploads = uploads.filter((u) => u.status === 'HIDDEN');
-  const totalDownloads = uploads.reduce((sum, u) => sum + u.downloads, 0);
-  const totalViews = uploads.reduce((sum, u) => sum + u.views, 0);
-  const pendingRequests = classRepRequests.filter((r) => r.status === 'PENDING');
-  const pendingReports = reports.filter((r) => r.status === 'PENDING');
+  useEffect(() => {
+    if (schools.length > 0 && !newDeptSchoolId) {
+      setNewDeptSchoolId(schools[0].id);
+    }
+    if (departments.length > 0 && !newCourseDeptId) {
+      setNewCourseDeptId(departments[0].id);
+    }
+  }, [schools, departments, newDeptSchoolId, newCourseDeptId]);
 
-  const coursesWithPq = courses.filter((c) =>
-    activeUploads.some((u) => u.courseId === c.id && u.type === 'PAST_QUESTION'),
-  ).length;
-  const coveragePct = courses.length > 0 ? Math.round((coursesWithPq / courses.length) * 100) : 0;
+  const overview = adminStats?.overview || {
+    totalUsers: 0,
+    totalClassReps: 0,
+    totalUploads: 0,
+    activeUploads: 0,
+    hiddenUploads: 0,
+    totalDownloads: 0,
+    totalViews: 0,
+    pendingClassRepRequests: 0,
+    pendingReports: 0,
+    totalCourses: courses.length,
+    coursesWithPastQuestion: 0,
+    coveragePercentage: 0,
+  };
 
-  // Top courses by downloads
-  const topCourses = courses
-    .map((c) => {
-      const courseItems = activeUploads.filter((u) => u.courseId === c.id);
-      return {
-        ...c,
-        uploadCount: courseItems.length,
-        downloads: courseItems.reduce((sum, u) => sum + u.downloads, 0),
-      };
-    })
-    .sort((a, b) => b.downloads - a.downloads)
-    .slice(0, 5);
-
-  // Uploads per department
-  const uploadsByDept = departments
-    .map((d) => {
-      const deptCourseIds = new Set(
-        courses.filter((c) => c.departmentId === d.id).map((c) => c.id),
-      );
-      const count = activeUploads.filter((u) => deptCourseIds.has(u.courseId)).length;
-      return { ...d, uploadCount: count };
-    })
-    .sort((a, b) => b.uploadCount - a.uploadCount);
+  const pendingRequestsCount = adminClassRepRequests.filter((r) => r.status === 'PENDING').length;
+  const pendingReportsCount = adminReports.filter((r) => r.status === 'PENDING').length;
 
   return (
     <div className="space-y-6">
@@ -118,17 +109,21 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
             { id: 'ANALYTICS', label: 'Platform Stats & Analytics', icon: BarChart3 },
             {
               id: 'CLASS_REP_QUEUE',
-              label: `Class Rep Queue (${pendingRequests.length})`,
+              label: `Class Rep Queue (${pendingRequestsCount})`,
               icon: UserCheck,
             },
             {
               id: 'REPORTED_QUEUE',
-              label: `Reported Content (${pendingReports.length})`,
+              label: `Reported Content (${pendingReportsCount})`,
               icon: Flag,
             },
-            { id: 'USER_MANAGEMENT', label: `Users (${users.length})`, icon: Users },
-            { id: 'CONTENT_MANAGEMENT', label: `All Uploads (${uploads.length})`, icon: FileText },
-            { id: 'SEED_DATA', label: 'Seed Data Manager (FR-9)', icon: Database },
+            { id: 'USER_MANAGEMENT', label: `Users (${adminUsers.length})`, icon: Users },
+            {
+              id: 'CONTENT_MANAGEMENT',
+              label: `All Uploads (${adminUploads.length})`,
+              icon: FileText,
+            },
+            { id: 'SEED_DATA', label: 'Academic Structure & Courses', icon: Database },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -150,7 +145,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
         })}
       </div>
 
-      {/* 1. ANALYTICS & SUCCESS METRICS TAB */}
+      {/* 1. ANALYTICS TAB */}
       {activeTab === 'ANALYTICS' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -158,9 +153,9 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Registered Users
               </p>
-              <p className="mt-2 text-3xl font-extrabold text-slate-900">{users.length}</p>
+              <p className="mt-2 text-3xl font-extrabold text-slate-900">{overview.totalUsers}</p>
               <p className="mt-1 text-xs text-slate-500">
-                {users.filter((u) => u.role === 'CLASS_REP').length} Verified Class Reps
+                {overview.totalClassReps} Verified Class Reps
               </p>
             </div>
 
@@ -168,69 +163,77 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Active Uploads
               </p>
-              <p className="mt-2 text-3xl font-extrabold text-futa-800">{activeUploads.length}</p>
-              <p className="mt-1 text-xs text-rose-600 font-medium">
-                {hiddenUploads.length} auto-hidden pending review
+              <p className="mt-2 text-3xl font-extrabold text-futa-800">{overview.activeUploads}</p>
+              <p className="mt-1 text-xs font-medium text-rose-600">
+                {overview.hiddenUploads} auto-hidden pending review
               </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Total CDN Downloads
+                Total Downloads
               </p>
               <p className="mt-2 text-3xl font-extrabold text-indigo-700">
-                {totalDownloads.toLocaleString()}
+                {overview.totalDownloads.toLocaleString()}
               </p>
-              <p className="mt-1 text-xs text-slate-500">{totalViews.toLocaleString()} previews</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {overview.totalViews.toLocaleString()} previews
+              </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Past Question Coverage
               </p>
-              <p className="mt-2 text-3xl font-extrabold text-emerald-700">{coveragePct}%</p>
+              <p className="mt-2 text-3xl font-extrabold text-emerald-700">
+                {overview.coveragePercentage}%
+              </p>
               <p className="mt-1 text-xs text-slate-500">
-                {coursesWithPq} of {courses.length} seeded courses covered
+                {overview.coursesWithPastQuestion} of {overview.totalCourses} courses covered
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Top Courses by Downloads */}
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h3 className="text-base font-bold text-slate-900">Top Courses by Student Demand</h3>
-              <div className="mt-4 space-y-3">
-                {topCourses.map((c, idx) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-futa-900 text-xs font-bold text-white">
-                        {idx + 1}
-                      </span>
-                      <div>
-                        <p className="text-xs font-extrabold text-slate-900">
-                          {c.code} — {c.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {c.level} Level • {c.uploadCount} active files
-                        </p>
+              {!adminStats?.topCourses || adminStats.topCourses.length === 0 ? (
+                <p className="mt-6 text-center text-xs text-slate-500">
+                  No courses added yet. Add courses under &ldquo;Academic Structure &amp; Courses&rdquo;.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {adminStats.topCourses.map((c, idx) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-futa-900 text-xs font-bold text-white">
+                          {idx + 1}
+                        </span>
+                        <div>
+                          <p className="text-xs font-extrabold text-slate-900">
+                            {c.code} — {c.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {c.department} • {c.uploadCount} active files
+                          </p>
+                        </div>
                       </div>
+                      <span className="rounded-lg bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-900">
+                        {c.totalDownloads} downloads
+                      </span>
                     </div>
-                    <span className="rounded-lg bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-900">
-                      {c.downloads} downloads
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Uploads Per Department */}
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h3 className="text-base font-bold text-slate-900">Uploads per Department</h3>
               <div className="mt-4 space-y-3">
-                {uploadsByDept.slice(0, 6).map((dept) => (
+                {(adminStats?.uploadsPerDepartment || []).slice(0, 8).map((dept) => (
                   <div key={dept.id} className="space-y-1">
                     <div className="flex items-center justify-between text-xs font-semibold">
                       <span className="text-slate-800">
@@ -242,7 +245,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                       <div
                         className="h-full rounded-full bg-futa-700"
                         style={{
-                          width: `${Math.min(100, Math.max(8, dept.uploadCount * 18))}%`,
+                          width: `${dept.uploadCount === 0 ? 2 : Math.min(100, dept.uploadCount * 15)}%`,
                         }}
                       />
                     </div>
@@ -254,27 +257,28 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* 2. CLASS REP REQUEST QUEUE TAB (FR-18 & FR-19) */}
+      {/* 2. CLASS REP REQUEST QUEUE */}
       {activeTab === 'CLASS_REP_QUEUE' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Class Representative Authorisation Queue (FR-18)
+              Class Representative Authorisation Queue
             </h3>
             <p className="text-xs text-slate-500">
-              Approve or reject student requests with an optional reason. Approval promotes the user
-              to Class Rep and triggers a transactional email notification.
+              Review student applications. Approving promotes the student to Class Rep and sends a
+              notification email.
             </p>
           </div>
 
-          {classRepRequests.length === 0 ? (
+          {adminClassRepRequests.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No Class Representative requests found.
+              No Class Representative requests in the queue.
             </div>
           ) : (
             <div className="divide-y divide-slate-200">
-              {classRepRequests.map((req) => {
-                const dept = departments.find((d) => d.id === req.departmentId);
+              {adminClassRepRequests.map((req) => {
+                const dept =
+                  req.department || departments.find((d) => d.id === req.departmentId);
                 return (
                   <div
                     key={req.id}
@@ -311,7 +315,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-xs font-bold text-futa-700 hover:underline"
                         >
-                          View Uploaded Proof Document (ID / Letter)
+                          View Uploaded Verification Proof
                         </a>
                       )}
                     </div>
@@ -320,7 +324,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                       <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
-                          placeholder="Optional reason for email..."
+                          placeholder="Optional reason..."
                           value={reviewReasons[req.id] || ''}
                           onChange={(e) =>
                             setReviewReasons((prev) => ({ ...prev, [req.id]: e.target.value }))
@@ -335,7 +339,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                           className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve & Promote
+                          Approve
                         </button>
                         <button
                           type="button"
@@ -351,10 +355,10 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                     ) : req.status === 'APPROVED' ? (
                       <button
                         type="button"
-                        onClick={() => revokeClassRep(req.userId, 'Revoked by Admin (FR-19)')}
+                        onClick={() => revokeClassRep(req.userId, 'Revoked by Administrator')}
                         className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
                       >
-                        Revoke Class Rep Status (FR-19)
+                        Revoke Class Rep Status
                       </button>
                     ) : null}
                   </div>
@@ -365,32 +369,24 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* 3. REPORTED CONTENT QUEUE TAB (FR-27, FR-28, FR-29) */}
+      {/* 3. REPORTED CONTENT QUEUE */}
       {activeTab === 'REPORTED_QUEUE' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div>
-            <h3 className="text-base font-bold text-slate-900">
-              Reported Content Moderation Queue (FR-27 to FR-29)
-            </h3>
+            <h3 className="text-base font-bold text-slate-900">Reported Content Moderation</h3>
             <p className="text-xs text-slate-500">
-              Items reaching 3 distinct reports are automatically hidden (`status = HIDDEN`) pending
-              review. You can dismiss reports to restore the item, or remove the file and optionally
-              suspend the uploader.
+              Items reaching 3 distinct reports are automatically hidden pending review.
             </p>
           </div>
 
-          {reports.length === 0 ? (
+          {adminReports.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No content reports in the queue.
+              No reported content in the queue.
             </div>
           ) : (
             <div className="divide-y divide-slate-200">
-              {reports.map((rep) => {
-                const targetUpload = uploads.find((u) => u.id === rep.uploadId);
-                const pendingCountForUpload = reports.filter(
-                  (r) => r.uploadId === rep.uploadId && r.status === 'PENDING',
-                ).length;
-
+              {adminReports.map((rep) => {
+                const targetUpload = rep.upload;
                 return (
                   <div
                     key={rep.id}
@@ -401,24 +397,21 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                         <span className="rounded bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-800">
                           {rep.reason.replace('_', ' ')}
                         </span>
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                          {pendingCountForUpload} Pending Report(s)
-                        </span>
                         {targetUpload?.status === 'HIDDEN' && (
                           <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-extrabold text-amber-900">
                             <AlertOctagon className="h-3.5 w-3.5" />
-                            AUTO-HIDDEN (Threshold Reached)
+                            AUTO-HIDDEN
                           </span>
                         )}
                         <span className="text-xs text-slate-400">Status: {rep.status}</span>
                       </div>
 
                       <p className="text-sm font-bold text-slate-900">
-                        {targetUpload?.title || 'Deleted Upload'}
+                        {targetUpload?.title || 'Removed Upload'}
                       </p>
                       {rep.details && (
                         <p className="text-xs text-slate-600">
-                          Reporter Note: &ldquo;{rep.details}&rdquo; — by{' '}
+                          Note: &ldquo;{rep.details}&rdquo; — Reported by{' '}
                           <strong>{rep.reporter?.name || 'Student'}</strong>
                         </p>
                       )}
@@ -466,17 +459,14 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* 4. USER MANAGEMENT TAB */}
+      {/* 4. USER MANAGEMENT */}
       {activeTab === 'USER_MANAGEMENT' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                User Management (Search, Change Role, Suspend Uploader, Ban)
-              </h3>
+              <h3 className="text-base font-bold text-slate-900">User Management</h3>
               <p className="text-xs text-slate-500">
-                Manage student accounts, revoke or grant Class Rep status, or suspend upload
-                privileges.
+                Search registered users, manage roles, suspend upload privileges, or ban accounts.
               </p>
             </div>
             <div className="relative w-full sm:w-72">
@@ -486,13 +476,13 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Search name, email, matric..."
-                className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs"
               />
             </div>
           </div>
 
           <div className="divide-y divide-slate-200">
-            {users
+            {adminUsers
               .filter((u) => {
                 if (!userSearch.trim()) return true;
                 const q = userSearch.toLowerCase();
@@ -564,7 +554,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                         className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
                           u.isBanned
                             ? 'bg-emerald-600 text-white'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'border border-rose-200 bg-rose-50 text-rose-700'
                         }`}
                       >
                         {u.isBanned ? 'Unban User' : 'Ban User'}
@@ -577,16 +567,14 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* 5. CONTENT MANAGEMENT TAB */}
+      {/* 5. CONTENT MANAGEMENT */}
       {activeTab === 'CONTENT_MANAGEMENT' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Platform Content Management (FR-28)
-              </h3>
+              <h3 className="text-base font-bold text-slate-900">Content Management</h3>
               <p className="text-xs text-slate-500">
-                Inspect, hide, remove, or restore any uploaded item across all departments.
+                Inspect, remove, or restore any uploaded item across all departments.
               </p>
             </div>
             <div className="relative w-full sm:w-72">
@@ -596,21 +584,26 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                 value={contentSearch}
                 onChange={(e) => setContentSearch(e.target.value)}
                 placeholder="Filter by title or session..."
-                className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs"
               />
             </div>
           </div>
 
-          <div className="divide-y divide-slate-200">
-            {uploads
-              .filter((u) => {
-                if (!contentSearch.trim()) return true;
-                const q = contentSearch.toLowerCase();
-                return u.title.toLowerCase().includes(q) || u.session.includes(q);
-              })
-              .map((item) => {
-                const c = courses.find((crs) => crs.id === item.courseId);
-                return (
+          {adminUploads.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">No uploads in database yet.</div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {adminUploads
+                .filter((u) => {
+                  if (!contentSearch.trim()) return true;
+                  const q = contentSearch.toLowerCase();
+                  return (
+                    u.title.toLowerCase().includes(q) ||
+                    u.session.includes(q) ||
+                    (u.course?.code || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((item) => (
                   <div
                     key={item.id}
                     className="flex flex-col justify-between gap-4 py-4 sm:flex-row sm:items-center"
@@ -618,7 +611,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded bg-futa-900 px-2 py-0.5 text-xs font-bold text-white">
-                          {c?.code || 'COURSE'}
+                          {item.course?.code || 'COURSE'}
                         </span>
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
                           {item.session} • {item.type.replace('_', ' ')}
@@ -665,18 +658,18 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                           onClick={() => setUploadStatus(item.id, 'REMOVED')}
                           className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
                         >
-                          Takedown / Remove
+                          Remove
                         </button>
                       )}
                     </div>
                   </div>
-                );
-              })}
-          </div>
+                ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* 6. SEED DATA MANAGEMENT TAB (FR-9: Schools, Departments, Courses) */}
+      {/* 6. SEED DATA MANAGEMENT */}
       {activeTab === 'SEED_DATA' && (
         <div className="space-y-6">
           {seedFeedback && (
@@ -688,28 +681,26 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             {/* Add School */}
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const res = createSchool(newSchoolCode, newSchoolName);
+                const res = await createSchool(newSchoolCode, newSchoolName);
                 setSeedFeedback(res.message);
                 if (res.success) {
                   setNewSchoolCode('');
                   setNewSchoolName('');
                 }
               }}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
             >
-              <h4 className="text-sm font-bold text-slate-900">Add FUTA School (Faculty)</h4>
+              <h4 className="text-sm font-bold text-slate-900">Add FUTA School</h4>
               <div>
-                <label className="block text-xs font-semibold text-slate-600">
-                  School Code (e.g. SBMS)
-                </label>
+                <label className="block text-xs font-semibold text-slate-600">School Code</label>
                 <input
                   type="text"
                   required
                   value={newSchoolCode}
                   onChange={(e) => setNewSchoolCode(e.target.value)}
-                  placeholder="SBMS"
+                  placeholder="e.g. SEET"
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase"
                 />
               </div>
@@ -720,7 +711,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                   required
                   value={newSchoolName}
                   onChange={(e) => setNewSchoolName(e.target.value)}
-                  placeholder="School of Basic Medical Sciences"
+                  placeholder="Full school name"
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>
@@ -734,16 +725,16 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
 
             {/* Add Department */}
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const res = createDepartment(newDeptSchoolId, newDeptCode, newDeptName);
+                const res = await createDepartment(newDeptSchoolId, newDeptCode, newDeptName);
                 setSeedFeedback(res.message);
                 if (res.success) {
                   setNewDeptCode('');
                   setNewDeptName('');
                 }
               }}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
             >
               <h4 className="text-sm font-bold text-slate-900">Add Department</h4>
               <div>
@@ -768,7 +759,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                     required
                     value={newDeptCode}
                     onChange={(e) => setNewDeptCode(e.target.value)}
-                    placeholder="STA"
+                    placeholder="e.g. EEE"
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase"
                   />
                 </div>
@@ -779,7 +770,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                     required
                     value={newDeptName}
                     onChange={(e) => setNewDeptName(e.target.value)}
-                    placeholder="Statistics"
+                    placeholder="Department name"
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
@@ -794,9 +785,9 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
 
             {/* Add Course */}
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                const res = createCourse({
+                const res = await createCourse({
                   departmentId: newCourseDeptId,
                   code: newCourseCode,
                   name: newCourseName,
@@ -810,9 +801,9 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                   setNewCourseName('');
                 }
               }}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
             >
-              <h4 className="text-sm font-bold text-slate-900">Add Seeded Course (FR-8 & FR-9)</h4>
+              <h4 className="text-sm font-bold text-slate-900">Add Course</h4>
               <div>
                 <label className="block text-xs font-semibold text-slate-600">Department</label>
                 <select
@@ -835,7 +826,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                     required
                     value={newCourseCode}
                     onChange={(e) => setNewCourseCode(e.target.value)}
-                    placeholder="CSC 309"
+                    placeholder="e.g. CSC 201"
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase"
                   />
                 </div>
@@ -858,7 +849,7 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                   required
                   value={newCourseName}
                   onChange={(e) => setNewCourseName(e.target.value)}
-                  placeholder="Compiler Construction I"
+                  placeholder="Course title"
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>
@@ -894,36 +885,42 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
             </form>
           </div>
 
-          {/* Seeded Courses Directory */}
+          {/* Courses Directory */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h4 className="text-sm font-bold text-slate-900">
-              Seeded Courses Directory ({courses.length} courses across {departments.length}{' '}
-              departments)
+              Courses in Database ({courses.length} courses across {departments.length} departments)
             </h4>
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {courses.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
-                >
-                  <div>
-                    <span className="font-extrabold text-futa-900">{c.code}</span>
-                    <span className="ml-2 text-slate-500">
-                      ({c.level}L • {c.creditUnits}U)
-                    </span>
-                    <p className="truncate font-medium text-slate-700">{c.name}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => deleteCourse(c.id)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    title="Delete course"
+            {courses.length === 0 ? (
+              <p className="mt-4 text-xs text-slate-500">
+                No courses in the database yet. Use the &ldquo;Add Course&rdquo; card above or run
+                the course seed script once departmental course lists are ready.
+              </p>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {courses.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <div>
+                      <span className="font-extrabold text-futa-900">{c.code}</span>
+                      <span className="ml-2 text-slate-500">
+                        ({c.level}L • {c.creditUnits}U)
+                      </span>
+                      <p className="truncate font-medium text-slate-700">{c.name}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteCourse(c.id)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      title="Delete course"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

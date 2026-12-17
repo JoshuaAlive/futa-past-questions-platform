@@ -83,12 +83,11 @@ export class AuthService {
       },
     });
 
-    const otpCode = await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.EMAIL_VERIFICATION);
+    await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.EMAIL_VERIFICATION);
 
     return {
       message: 'Registration successful. A 6-digit verification code has been sent to your email.',
       email: user.email,
-      ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: otpCode } : {}),
     };
   }
 
@@ -192,11 +191,10 @@ export class AuthService {
       throw new BadRequestException('Please wait 60 seconds before requesting another OTP.');
     }
 
-    const otpCode = await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.EMAIL_VERIFICATION);
+    await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.EMAIL_VERIFICATION);
 
     return {
       message: 'A new 6-digit OTP has been sent to your email.',
-      ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: otpCode } : {}),
     };
   }
 
@@ -456,11 +454,10 @@ export class AuthService {
       throw new BadRequestException('Please wait 60 seconds before requesting another reset code.');
     }
 
-    const otpCode = await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.PASSWORD_RESET);
+    await this.createAndSendOtp(user.id, user.email, user.name, OtpPurpose.PASSWORD_RESET);
 
     return {
       message: 'If an account exists with this email, a password reset code has been sent.',
-      ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: otpCode } : {}),
     };
   }
 

@@ -28,13 +28,13 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     currentUser,
     departments,
     courses,
-    uploads,
+    myUploads,
+    myUploadStats,
     createUpload,
     updateUploadMetadata,
     deleteUpload,
   } = usePlatform();
 
-  // FR-22 Metadata states
   const [departmentId, setDepartmentId] = useState(
     currentUser?.departmentId || departments[0]?.id || '',
   );
@@ -44,20 +44,17 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     return courses.filter((c) => c.departmentId === departmentId && c.level === level);
   }, [courses, departmentId, level]);
 
-  const [courseId, setCourseId] = useState(matchingCourses[0]?.id || courses[0]?.id || '');
+  const [courseId, setCourseId] = useState(matchingCourses[0]?.id || '');
   const [type, setType] = useState<UploadType>('PAST_QUESTION');
-  const [session, setSession] = useState(ACADEMIC_SESSIONS[1]); // e.g. "2024/2025"
+  const [session, setSession] = useState(ACADEMIC_SESSIONS[1]);
   const [semester, setSemester] = useState<Semester>('FIRST');
   const [title, setTitle] = useState('');
   const [testNumber, setTestNumber] = useState<string>('1');
-  const [adminOverride, setAdminOverride] = useState(false);
 
-  // Selected files & live SHA-256 hash preview
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [liveSha256, setLiveSha256] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Result / Duplicate Conflict feedback (FR-25)
   const [feedback, setFeedback] = useState<{
     success: boolean;
     message: string;
@@ -72,25 +69,22 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     };
   } | null>(null);
 
-  // Editing own upload modal state (FR-26)
   const [editingUpload, setEditingUpload] = useState<UploadItem | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editSession, setEditSession] = useState('');
   const [editSemester, setEditSemester] = useState<Semester>('FIRST');
   const [editType, setEditType] = useState<UploadType>('PAST_QUESTION');
 
-  // FR-20: Ordinary students cannot see or access upload features
   if (!currentUser || (currentUser.role !== 'CLASS_REP' && currentUser.role !== 'ADMIN')) {
     return (
       <div className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center">
         <Lock className="mx-auto h-10 w-10 text-amber-600" />
         <h3 className="mt-3 text-base font-bold text-slate-900">
-          Class Representative Authorisation Required (FR-20)
+          Class Representative Authorisation Required
         </h3>
         <p className="mx-auto mt-1 max-w-md text-xs text-slate-600">
-          Only verified Class Representatives and Administrators can access the Upload Studio. Submit
-          a Class Rep request from your Student Dashboard or use the top demo switcher to switch to
-          Class Rep view.
+          Only verified Class Representatives can upload course resources. Submit a Class Rep
+          application from your dashboard to request upload access.
         </p>
       </div>
     );
@@ -133,7 +127,6 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
       title: title.trim() || undefined,
       testNumber: type === 'TEST_QUESTION' && testNumber ? Number(testNumber) : undefined,
       files: selectedFiles,
-      adminOverride,
     });
 
     setIsSubmitting(false);
@@ -150,13 +143,6 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     }
   };
 
-  // FR-26 & Section 7.7: My uploads and upload stats (views, downloads)
-  const myUploads = uploads.filter(
-    (u) => u.uploaderId === currentUser.id && u.status !== 'REMOVED',
-  );
-  const totalViews = myUploads.reduce((sum, u) => sum + u.views, 0);
-  const totalDownloads = myUploads.reduce((sum, u) => sum + u.downloads, 0);
-
   const startEditing = (item: UploadItem) => {
     setEditingUpload(item);
     setEditTitle(item.title);
@@ -165,10 +151,10 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     setEditType(item.type);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUpload) return;
-    updateUploadMetadata(editingUpload.id, {
+    await updateUploadMetadata(editingUpload.id, {
       title: editTitle,
       session: editSession,
       semester: editSemester,
@@ -179,15 +165,17 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
 
   return (
     <div className="space-y-8">
-      {/* Class Rep KPI Summary Cards (Section 7.7) */}
+      {/* Class Rep KPI Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
             My Published Uploads
           </p>
-          <p className="mt-2 text-3xl font-extrabold text-futa-900">{myUploads.length}</p>
-          <p className="mt-1 text-xs text-emerald-700 font-medium">
-            Goes live immediately upon upload (FR-24)
+          <p className="mt-2 text-3xl font-extrabold text-futa-900">
+            {myUploadStats.totalUploads}
+          </p>
+          <p className="mt-1 text-xs font-medium text-emerald-700">
+            Published immediately upon verification
           </p>
         </div>
 
@@ -196,39 +184,36 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             Total Student Views
           </p>
           <p className="mt-2 text-3xl font-extrabold text-slate-900">
-            {totalViews.toLocaleString()}
+            {myUploadStats.totalViews.toLocaleString()}
           </p>
           <p className="mt-1 text-xs text-slate-500">In-browser PDF & image previews</p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Total CDN Downloads
+            Total Downloads
           </p>
           <p className="mt-2 text-3xl font-extrabold text-indigo-700">
-            {totalDownloads.toLocaleString()}
+            {myUploadStats.totalDownloads.toLocaleString()}
           </p>
-          <p className="mt-1 text-xs text-slate-500">Direct Cloudinary CDN delivery</p>
+          <p className="mt-1 text-xs text-slate-500">Direct CDN file downloads</p>
         </div>
       </div>
 
-      {/* Upload Form (FR-21 to FR-25) */}
+      {/* Upload Form */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <UploadCloud className="h-5 w-5 text-futa-700" />
-            <h2 className="text-base font-bold text-slate-900">
-              Class Rep Upload Studio (Immediate Publish • SHA-256 Duplicate Guard)
-            </h2>
+            <h2 className="text-base font-bold text-slate-900">Upload Course Resources</h2>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Supported files: PDF, JPG, PNG, DOCX, PPTX up to 10 MB per file. Selecting multiple
-            images (JPG/PNG) automatically combines them into one PDF (FR-23).
+            Supported formats: PDF, JPG, PNG, DOCX, PPTX up to 10 MB per file. Selecting multiple
+            JPG/PNG images automatically combines them into one PDF.
           </p>
         </div>
 
         <form onSubmit={handleUploadSubmit} className="space-y-5 p-6">
-          {/* Feedback & Duplicate Detection Alert (FR-25) */}
           {feedback && (
             <div
               className={`rounded-2xl border p-4 ${
@@ -239,13 +224,13 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             >
               <div className="flex items-start gap-3">
                 {feedback.success ? (
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600 mt-0.5" />
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
                 ) : (
-                  <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600 mt-0.5" />
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
                 )}
                 <div className="flex-1 text-xs">
                   <p className="text-sm font-bold">
-                    {feedback.success ? 'Upload Published Live!' : 'Duplicate Upload Blocked (FR-25)'}
+                    {feedback.success ? 'Upload Published!' : 'Upload Blocked'}
                   </p>
                   <p className="mt-1 leading-relaxed">{feedback.message}</p>
 
@@ -266,10 +251,9 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             </div>
           )}
 
-          {/* Upload Type Selector (FR-21) */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-              1. Content Type (FR-21)
+              Content Type
             </label>
             <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {(
@@ -277,17 +261,17 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                   {
                     id: 'PAST_QUESTION',
                     label: 'Past Question',
-                    desc: 'Unique per course + session + semester',
+                    desc: 'End-of-semester examination paper',
                   },
                   {
                     id: 'TEST_QUESTION',
                     label: 'Test Question',
-                    desc: 'Mid-semester test or quiz (optional test #)',
+                    desc: 'Continuous assessment / mid-semester test',
                   },
                   {
                     id: 'COURSE_MATERIAL',
                     label: 'Course Material',
-                    desc: 'Lecture notes, slides, handouts (title required)',
+                    desc: 'Lecture notes, slides, or handouts',
                   },
                 ] as const
               ).map((item) => (
@@ -308,11 +292,10 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             </div>
           </div>
 
-          {/* Academic Metadata Grid (FR-22) */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                2. Department
+                Department
               </label>
               <select
                 value={departmentId}
@@ -329,7 +312,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                3. Level (200–500)
+                Level (200–500)
               </label>
               <select
                 value={level}
@@ -346,7 +329,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                4. Seeded Course
+                Course
               </label>
               <select
                 value={activeCourseId}
@@ -354,7 +337,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-800 focus:border-futa-600 focus:outline-none"
               >
                 {matchingCourses.length === 0 ? (
-                  <option value="">No seeded courses for {level}L in this dept</option>
+                  <option value="">No courses available for {level}L in this department</option>
                 ) : (
                   matchingCourses.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -369,7 +352,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                5. Academic Session
+                Academic Session
               </label>
               <select
                 value={session}
@@ -386,7 +369,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                6. Semester
+                Semester
               </label>
               <select
                 value={semester}
@@ -416,9 +399,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             ) : (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  {type === 'COURSE_MATERIAL'
-                    ? 'Material Title (Required • FR-22)'
-                    : 'Custom Title (Optional)'}
+                  {type === 'COURSE_MATERIAL' ? 'Material Title (Required)' : 'Title (Optional)'}
                 </label>
                 <input
                   type="text"
@@ -439,27 +420,26 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
           {type === 'TEST_QUESTION' && (
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                Custom Title / Lecturer Note (Optional)
+                Title / Note (Optional)
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Mid-Semester Test 1 (Dr. Thompson)"
+                placeholder="e.g. Mid-Semester Test 1"
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-futa-600 focus:outline-none"
               />
             </div>
           )}
 
-          {/* File Dropzone (FR-23) */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-              7. Select File(s) — PDF, JPG, PNG, DOCX, PPTX (Max 10 MB)
+              Select File(s) — PDF, JPG, PNG, DOCX, PPTX (Max 10 MB)
             </label>
             <label className="mt-1.5 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center transition hover:border-futa-500 hover:bg-futa-50/40">
               <FilePlus2 className="h-8 w-8 text-futa-700" />
               <span className="mt-2 text-xs font-bold text-slate-800">
-                Click to choose file(s) from your phone or computer
+                Click to choose file(s) from your device
               </span>
               <span className="mt-1 text-[11px] text-slate-500">
                 Select multiple JPG/PNG photos to automatically combine them into a single PDF
@@ -485,68 +465,48 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                     </span>
                   </div>
                   <span className="text-slate-500">
-                    Total Size:{' '}
-                    {formatBytes(selectedFiles.reduce((sum, f) => sum + f.size, 0))}
+                    Total Size: {formatBytes(selectedFiles.reduce((sum, f) => sum + f.size, 0))}
                   </span>
                 </div>
 
                 {liveSha256 && (
                   <div className="mt-2 flex items-center gap-1.5 font-mono text-[11px] text-futa-900">
                     <Fingerprint className="h-3.5 w-3.5 shrink-0 text-futa-700" />
-                    <span className="truncate">Computed SHA-256: {liveSha256}</span>
+                    <span className="truncate">SHA-256: {liveSha256}</span>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Admin Override Checkbox for Past Question Metadata Uniqueness (FR-25) */}
-          {currentUser.role === 'ADMIN' && type === 'PAST_QUESTION' && (
-            <label className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              <input
-                type="checkbox"
-                checked={adminOverride}
-                onChange={(e) => setAdminOverride(e.target.checked)}
-                className="rounded text-futa-700"
-              />
-              <span>
-                <strong>Admin Override (FR-25):</strong> Allow uploading a legitimately different
-                version of a Past Question even if one already exists for this course + session +
-                semester.
-              </span>
-            </label>
-          )}
-
           <button
             type="submit"
-            disabled={isSubmitting || selectedFiles.length === 0}
+            disabled={isSubmitting || selectedFiles.length === 0 || !activeCourseId}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-futa-700 py-3 text-sm font-bold text-white shadow-sm hover:bg-futa-800 disabled:opacity-50"
           >
             <UploadCloud className="h-4 w-4" />
-            {isSubmitting ? 'Checking SHA-256 & Publishing...' : 'Verify & Publish Immediately'}
+            {isSubmitting ? 'Uploading & Verifying...' : 'Publish Resource'}
           </button>
         </form>
       </div>
 
-      {/* My Uploads Management Table (FR-26) */}
+      {/* My Uploads Management Table */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">
-            My Uploaded Materials (FR-26: View, Edit Metadata & Delete)
-          </h3>
+          <h3 className="text-base font-bold text-slate-900">My Uploaded Resources</h3>
           <p className="text-xs text-slate-500">
-            Manage all past questions, test papers, and materials you have contributed.
+            View stats, update metadata, or remove files you have uploaded.
           </p>
         </div>
 
         {myUploads.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            You have not uploaded any materials yet. Use the form above to publish your first item.
+            You have not uploaded any materials yet.
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {myUploads.map((item) => {
-              const itemCourse = courses.find((c) => c.id === item.courseId);
+              const itemCourse = item.course || courses.find((c) => c.id === item.courseId);
               return (
                 <div
                   key={item.id}
@@ -565,7 +525,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                       </span>
                       {item.status === 'HIDDEN' && (
                         <span className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-bold text-rose-700">
-                          AUTO-HIDDEN (Pending Admin Review)
+                          HIDDEN (Pending Review)
                         </span>
                       )}
                     </div>
@@ -577,13 +537,10 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                       <span className="inline-flex items-center gap-1">
                         <Download className="h-3.5 w-3.5" /> {item.downloads} downloads
                       </span>
-                      <span className="font-mono text-[11px]">
-                        SHA-256: {item.fileHash.slice(0, 12)}…
-                      </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       onClick={() => onPreviewUpload(item)}
@@ -598,7 +555,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                       className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-futa-700 hover:bg-futa-50"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
-                      Edit Metadata
+                      Edit
                     </button>
                     <button
                       type="button"
@@ -616,15 +573,14 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
         )}
       </div>
 
-      {/* Edit Metadata Modal (FR-26) */}
       {editingUpload && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h3 className="text-base font-bold text-slate-900">Edit Upload Metadata (FR-26)</h3>
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">Edit Upload Metadata</h3>
             <form onSubmit={handleSaveEdit} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">Title</label>

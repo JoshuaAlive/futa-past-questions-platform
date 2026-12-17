@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -11,6 +11,7 @@ import {
   FileText,
   Flag,
   Layers,
+  Loader2,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -33,42 +34,51 @@ export function CourseDetailModal({
   onDownload,
   onReport,
 }: CourseDetailModalProps) {
-  const { uploads, bookmarks, toggleBookmark, departments } = usePlatform();
+  const { bookmarks, toggleBookmark, departments, fetchCourseDetail } = usePlatform();
   const [activeTab, setActiveTab] = useState<UploadType>('PAST_QUESTION');
   const [sessionFilter, setSessionFilter] = useState<string>('ALL');
+  const [isLoading, setIsLoading] = useState(false);
+  const [grouped, setGrouped] = useState<{
+    pastQuestions: UploadItem[];
+    testQuestions: UploadItem[];
+    courseMaterials: UploadItem[];
+  }>({
+    pastQuestions: [],
+    testQuestions: [],
+    courseMaterials: [],
+  });
+  const [availableSessions, setAvailableSessions] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!course) return;
+    let active = true;
+    setIsLoading(true);
+    fetchCourseDetail(course.id, sessionFilter).then((detail) => {
+      if (!active) return;
+      if (detail) {
+        setGrouped(detail.grouped);
+        if (sessionFilter === 'ALL') {
+          setAvailableSessions(detail.availableSessions || []);
+        }
+      }
+      setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [course, sessionFilter, fetchCourseDetail]);
 
   if (!course) return null;
 
   const isBookmarked = bookmarks.includes(course.id);
-  const dept = departments.find((d) => d.id === course.departmentId);
+  const dept = course.department || departments.find((d) => d.id === course.departmentId);
 
-  // FR-12: Only ACTIVE items are visible to students; sorted by session (newest first)
-  const courseUploads = uploads
-    .filter((u) => u.courseId === course.id && u.status === 'ACTIVE')
-    .sort((a, b) => b.session.localeCompare(a.session));
-
-  const availableSessions = Array.from(new Set(courseUploads.map((u) => u.session))).sort((a, b) =>
-    b.localeCompare(a),
-  );
-
-  const filteredUploads = courseUploads.filter(
-    (u) => (sessionFilter === 'ALL' || u.session === sessionFilter) && u.type === activeTab,
-  );
-
-  const counts = {
-    PAST_QUESTION: courseUploads.filter(
-      (u) =>
-        (sessionFilter === 'ALL' || u.session === sessionFilter) && u.type === 'PAST_QUESTION',
-    ).length,
-    TEST_QUESTION: courseUploads.filter(
-      (u) =>
-        (sessionFilter === 'ALL' || u.session === sessionFilter) && u.type === 'TEST_QUESTION',
-    ).length,
-    COURSE_MATERIAL: courseUploads.filter(
-      (u) =>
-        (sessionFilter === 'ALL' || u.session === sessionFilter) && u.type === 'COURSE_MATERIAL',
-    ).length,
-  };
+  const itemsForActiveTab =
+    activeTab === 'PAST_QUESTION'
+      ? grouped.pastQuestions
+      : activeTab === 'TEST_QUESTION'
+        ? grouped.testQuestions
+        : grouped.courseMaterials;
 
   return (
     <div
@@ -76,7 +86,7 @@ export function CourseDetailModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Course Header */}
         <div className="border-b border-slate-200 bg-gradient-to-r from-futa-950 via-futa-900 to-indigo-950 px-5 py-5 text-white sm:px-7">
           <div className="flex items-start justify-between gap-4">
@@ -97,7 +107,7 @@ export function CourseDetailModal({
               </div>
               <h2 className="mt-2.5 text-lg font-bold sm:text-xl">{course.name}</h2>
               <p className="mt-1 text-xs text-futa-200">
-                {dept?.name || 'Department'} ({dept?.code}) • { dept?.school?.code || 'FUTA'}
+                {dept?.name || 'Department'} ({dept?.code})
               </p>
             </div>
 
@@ -126,7 +136,7 @@ export function CourseDetailModal({
           </div>
         </div>
 
-        {/* Filter Bar & Grouped Content Tabs (FR-12) */}
+        {/* Filter Bar & Grouped Content Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3 sm:px-7">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -135,11 +145,11 @@ export function CourseDetailModal({
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'PAST_QUESTION'
                   ? 'bg-futa-700 text-white shadow-sm'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
               }`}
             >
               <FileCheck2 className="h-3.5 w-3.5" />
-              Past Questions ({counts.PAST_QUESTION})
+              Past Questions ({grouped.pastQuestions.length})
             </button>
             <button
               type="button"
@@ -147,11 +157,11 @@ export function CourseDetailModal({
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'TEST_QUESTION'
                   ? 'bg-futa-700 text-white shadow-sm'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              Test Questions ({counts.TEST_QUESTION})
+              Test Questions ({grouped.testQuestions.length})
             </button>
             <button
               type="button"
@@ -159,11 +169,11 @@ export function CourseDetailModal({
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'COURSE_MATERIAL'
                   ? 'bg-futa-700 text-white shadow-sm'
-                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Materials ({counts.COURSE_MATERIAL})
+              Materials ({grouped.courseMaterials.length})
             </button>
           </div>
 
@@ -184,20 +194,25 @@ export function CourseDetailModal({
           </div>
         </div>
 
-        {/* Grouped Items List (Sorted by Session Newest First) */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-3">
-          {filteredUploads.length === 0 ? (
+        {/* Grouped Items List */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-5 sm:p-7">
+          {isLoading ? (
+            <div className="flex flex-col items-center justify-center py-12 text-slate-500">
+              <Loader2 className="h-7 w-7 animate-spin text-futa-700" />
+              <p className="mt-2 text-xs font-medium">Loading course resources...</p>
+            </div>
+          ) : itemsForActiveTab.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
               <FileText className="mx-auto h-10 w-10 text-slate-400" />
               <h4 className="mt-3 text-sm font-bold text-slate-800">
-                No {activeTab.replace('_', ' ').toLowerCase()}s found for this selection
+                No {activeTab.replace('_', ' ').toLowerCase()}s uploaded yet
               </h4>
               <p className="mt-1 text-xs text-slate-500">
-                Verified Class Representatives can contribute materials from the Upload Studio.
+                Verified Class Representatives can upload resources for this course.
               </p>
             </div>
           ) : (
-            filteredUploads.map((item) => (
+            itemsForActiveTab.map((item) => (
               <div
                 key={item.id}
                 className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-futa-300 sm:flex-row sm:items-center"
@@ -223,7 +238,7 @@ export function CourseDetailModal({
                   </h4>
 
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                    <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       {item.uploader?.name || 'Verified Class Rep'}
                     </span>
@@ -238,8 +253,7 @@ export function CourseDetailModal({
                   </div>
                 </div>
 
-                {/* Action Buttons: Preview, Download, Report */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onPreview(item)}
@@ -260,7 +274,7 @@ export function CourseDetailModal({
                     type="button"
                     onClick={() => onReport(item)}
                     className="rounded-xl border border-slate-200 p-2 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                    title="Report wrong course, wrong file, or spam (FR-27)"
+                    title="Report content"
                   >
                     <Flag className="h-4 w-4" />
                   </button>

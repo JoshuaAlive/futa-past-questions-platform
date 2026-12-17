@@ -14,24 +14,21 @@ import {
 } from 'lucide-react';
 import { usePlatform } from '../context/PlatformContext';
 import { Course, Semester } from '../lib/types';
-import { ACADEMIC_SESSIONS, LEVELS } from '../lib/futa-data';
+import { LEVELS } from '../lib/futa-data';
 
 interface BrowseExplorerProps {
   onSelectCourse: (course: Course) => void;
 }
 
 export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
-  const { schools, departments, courses, uploads, bookmarks, toggleBookmark } = usePlatform();
+  const { schools, departments, courses, bookmarks, toggleBookmark } = usePlatform();
 
-  // FR-10 & FR-11: Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('ALL');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('ALL');
   const [selectedLevel, setSelectedLevel] = useState<number | 'ALL'>('ALL');
   const [selectedSemester, setSelectedSemester] = useState<Semester | 'ALL'>('ALL');
-  const [selectedSession, setSelectedSession] = useState<string>('ALL');
 
-  // FR-15: Pagination state
   const [page, setPage] = useState(1);
   const pageSize = 9;
 
@@ -56,15 +53,6 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
       if (selectedSemester !== 'ALL' && course.semester !== selectedSemester) {
         return false;
       }
-      if (selectedSession !== 'ALL') {
-        const hasSessionUpload = uploads.some(
-          (u) =>
-            u.courseId === course.id &&
-            u.session === selectedSession &&
-            u.status === 'ACTIVE',
-        );
-        if (!hasSessionUpload) return false;
-      }
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const matchCode = course.code.toLowerCase().includes(q);
@@ -76,12 +64,10 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
   }, [
     courses,
     departments,
-    uploads,
     selectedSchoolId,
     selectedDepartmentId,
     selectedLevel,
     selectedSemester,
-    selectedSession,
     searchQuery,
   ]);
 
@@ -98,13 +84,12 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
     setSelectedDepartmentId('ALL');
     setSelectedLevel('ALL');
     setSelectedSemester('ALL');
-    setSelectedSession('ALL');
     setPage(1);
   };
 
   return (
     <div className="space-y-6">
-      {/* Hero Search & Quick Filter Banner */}
+      {/* Hero Search Banner */}
       <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-futa-950 via-futa-900 to-indigo-950 p-6 text-white shadow-lg sm:p-8">
         <div className="max-w-3xl">
           <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-futa-200 backdrop-blur-sm">
@@ -112,14 +97,13 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
             <span>Federal University of Technology Akure • 200L to 500L</span>
           </div>
           <h1 className="mt-3 text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Find Past Questions, Test Papers & Course Materials Instantly
+            Find Past Questions, Test Papers & Course Materials
           </h1>
           <p className="mt-1.5 text-xs text-futa-200 sm:text-sm">
-            Verified uploads from departmental Class Representatives, served via fast CDN with zero
-            duplicates.
+            Verified uploads from departmental Class Representatives, organised by school,
+            department, level, and semester.
           </p>
 
-          {/* Search Input (FR-11: Search by course code or course name) */}
           <div className="relative mt-5">
             <Search className="pointer-events-none absolute left-4 top-3.5 h-5 w-5 text-slate-400" />
             <input
@@ -129,7 +113,7 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by course code (e.g. CSC 301, EEE 201, MTS 201) or course name..."
+              placeholder="Search by course code or course title..."
               className="w-full rounded-2xl border-0 bg-white py-3.5 pl-12 pr-24 text-sm font-medium text-slate-900 shadow-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-futa-400"
             />
             {searchQuery && (
@@ -145,12 +129,12 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
         </div>
       </div>
 
-      {/* Multi-Facet Filter Bar (FR-10: School, Department, Level, Semester, Session) */}
+      {/* Academic Hierarchy Filters */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
             <Filter className="h-4 w-4 text-futa-700" />
-            <span>Academic Hierarchy Filters (FR-10)</span>
+            <span>Filter Courses</span>
           </div>
           <button
             type="button"
@@ -158,15 +142,14 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-futa-700 hover:underline"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset All Filters
+            Reset Filters
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {/* School */}
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              1. School (Faculty)
+              School
             </label>
             <select
               value={selectedSchoolId}
@@ -186,10 +169,9 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
             </select>
           </div>
 
-          {/* Department */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              2. Department
+              Department
             </label>
             <select
               value={selectedDepartmentId}
@@ -208,10 +190,9 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
             </select>
           </div>
 
-          {/* Level */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              3. Level (200L–500L)
+              Level
             </label>
             <select
               value={selectedLevel}
@@ -230,10 +211,9 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
             </select>
           </div>
 
-          {/* Semester */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              4. Semester
+              Semester
             </label>
             <select
               value={selectedSemester}
@@ -246,28 +226,6 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
               <option value="ALL">First & Second</option>
               <option value="FIRST">First Semester</option>
               <option value="SECOND">Second Semester</option>
-            </select>
-          </div>
-
-          {/* Academic Session */}
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              5. Academic Session
-            </label>
-            <select
-              value={selectedSession}
-              onChange={(e) => {
-                setSelectedSession(e.target.value);
-                setPage(1);
-              }}
-              className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-futa-600 focus:bg-white focus:outline-none"
-            >
-              <option value="ALL">Any Session</option>
-              {ACADEMIC_SESSIONS.map((sess) => (
-                <option key={sess} value={sess}>
-                  {sess}
-                </option>
-              ))}
             </select>
           </div>
         </div>
@@ -291,7 +249,7 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
               className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
                 selectedLevel === lvl
                   ? 'bg-futa-700 text-white'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
               }`}
             >
               {lvl}L
@@ -304,29 +262,33 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
       {paginatedCourses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <FolderOpen className="mx-auto h-12 w-12 text-slate-300" />
-          <h3 className="mt-3 text-base font-bold text-slate-800">No Matching Courses Found</h3>
+          <h3 className="mt-3 text-base font-bold text-slate-800">
+            {courses.length === 0
+              ? 'No Courses Added Yet'
+              : 'No Matching Courses Found'}
+          </h3>
           <p className="mt-1 text-xs text-slate-500">
-            Try clearing one of your filters or searching by a different course code.
+            {courses.length === 0
+              ? 'Courses will appear here automatically once seeded or added by the Platform Administrator.'
+              : 'Try adjusting your school, department, level, or semester filters.'}
           </p>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="mt-4 rounded-xl bg-futa-700 px-4 py-2 text-xs font-semibold text-white hover:bg-futa-800"
-          >
-            Reset Filters
-          </button>
+          {courses.length > 0 && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-4 rounded-xl bg-futa-700 px-4 py-2 text-xs font-semibold text-white hover:bg-futa-800"
+            >
+              Reset Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {paginatedCourses.map((course) => {
-            const dept = departments.find((d) => d.id === course.departmentId);
+            const dept =
+              course.department || departments.find((d) => d.id === course.departmentId);
             const isBookmarked = bookmarks.includes(course.id);
-            const courseActiveUploads = uploads.filter(
-              (u) => u.courseId === course.id && u.status === 'ACTIVE',
-            );
-            const pqCount = courseActiveUploads.filter((u) => u.type === 'PAST_QUESTION').length;
-            const testCount = courseActiveUploads.filter((u) => u.type === 'TEST_QUESTION').length;
-            const matCount = courseActiveUploads.filter((u) => u.type === 'COURSE_MATERIAL').length;
+            const uploadCount = course.activeUploadCount ?? 0;
 
             return (
               <div
@@ -358,7 +320,7 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
                           ? 'bg-amber-100 text-amber-600'
                           : 'bg-slate-50 text-slate-400 hover:bg-slate-100 hover:text-slate-600'
                       }`}
-                      title={isBookmarked ? 'Remove bookmark' : 'Bookmark course (FR-14)'}
+                      title={isBookmarked ? 'Remove bookmark' : 'Bookmark course'}
                     >
                       <Bookmark className={`h-4 w-4 ${isBookmarked ? 'fill-amber-500' : ''}`} />
                     </button>
@@ -372,22 +334,14 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
                   </p>
                 </div>
 
-                <div className="mt-5 pt-4 border-t border-slate-100">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-                    <span>{pqCount} Past Qs</span>
-                    <span>•</span>
-                    <span>{testCount} Tests</span>
-                    <span>•</span>
-                    <span>{matCount} Materials</span>
-                  </div>
-
+                <div className="mt-5 border-t border-slate-100 pt-4">
                   <button
                     type="button"
                     onClick={() => onSelectCourse(course)}
-                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-futa-50 py-2.5 text-xs font-bold text-futa-800 transition group-hover:bg-futa-700 group-hover:text-white"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-futa-50 py-2.5 text-xs font-bold text-futa-800 transition group-hover:bg-futa-700 group-hover:text-white"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    Open Course Files ({courseActiveUploads.length})
+                    Open Course Resources ({uploadCount})
                   </button>
                 </div>
               </div>
@@ -396,7 +350,6 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
         </div>
       )}
 
-      {/* Pagination Bar (FR-15: All list endpoints are paginated) */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3">
           <span className="text-xs font-medium text-slate-600">

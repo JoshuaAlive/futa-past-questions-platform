@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   Bookmark,
@@ -35,48 +35,53 @@ export function StudentDashboard({
 }: StudentDashboardProps) {
   const {
     currentUser,
-    courses,
+    bookmarkedCourses,
     departments,
-    bookmarks,
     toggleBookmark,
     recentDownloads,
-    classRepRequests,
+    myClassRepRequests,
     submitClassRepRequest,
     changePassword,
   } = usePlatform();
 
-  // Class Rep Request Form state (FR-16)
-  const [fullName, setFullName] = useState(currentUser?.name || '');
-  const [matricNumber, setMatricNumber] = useState(currentUser?.matricNumber || '');
-  const [phone, setPhone] = useState('08030001234');
-  const [departmentId, setDepartmentId] = useState(
-    currentUser?.departmentId || departments[0]?.id || '',
-  );
-  const [level, setLevel] = useState<200 | 300 | 400 | 500>(currentUser?.level || 300);
+  const [fullName, setFullName] = useState('');
+  const [matricNumber, setMatricNumber] = useState('');
+  const [phone, setPhone] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [level, setLevel] = useState<200 | 300 | 400 | 500>(200);
   const [session, setSession] = useState(ACADEMIC_SESSIONS[1]);
   const [note, setNote] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [isSubmittingReq, setIsSubmittingReq] = useState(false);
   const [requestFeedback, setRequestFeedback] = useState<{
     success: boolean;
     message: string;
   } | null>(null);
 
-  // Change Password Form state (FR-6)
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [isSubmittingPwd, setIsSubmittingPwd] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState<{
     success: boolean;
     message: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (currentUser) {
+      setFullName(currentUser.name || '');
+      setMatricNumber(currentUser.matricNumber || '');
+      setDepartmentId(currentUser.departmentId || departments[0]?.id || '');
+      if (currentUser.level) setLevel(currentUser.level);
+    }
+  }, [currentUser, departments]);
+
   if (!currentUser) return null;
 
-  const bookmarkedCourses = courses.filter((c) => bookmarks.includes(c.id));
-  const myRequests = classRepRequests.filter((r) => r.userId === currentUser.id);
-  const hasPendingRequest = myRequests.some((r) => r.status === 'PENDING');
+  const hasPendingRequest = myClassRepRequests.some((r) => r.status === 'PENDING');
 
   const handleClassRepSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSubmittingReq(true);
     const res = await submitClassRepRequest({
       fullName,
       matricNumber,
@@ -87,8 +92,10 @@ export function StudentDashboard({
       note,
       proofFile,
     });
+    setIsSubmittingReq(false);
     setRequestFeedback(res);
     if (res.success) {
+      setPhone('');
       setNote('');
       setProofFile(null);
     }
@@ -96,7 +103,9 @@ export function StudentDashboard({
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSubmittingPwd(true);
     const res = await changePassword(currentPassword, newPassword);
+    setIsSubmittingPwd(false);
     setPasswordFeedback(res);
     if (res.success) {
       setCurrentPassword('');
@@ -127,42 +136,40 @@ export function StudentDashboard({
           </div>
           <h1 className="mt-2.5 text-2xl font-extrabold">{currentUser.name}</h1>
           <p className="mt-0.5 text-xs text-futa-200">
-            {currentUser.department?.name || 'Computer Science'} •{' '}
-            {currentUser.school?.name || 'School of Computing (SOC)'}
+            {currentUser.department?.name
+              ? `${currentUser.department.name} • ${currentUser.school?.name || ''}`
+              : currentUser.email}
           </p>
         </div>
 
-        {(currentUser.role === 'CLASS_REP' || currentUser.role === 'ADMIN') &&
-          onNavigateToUpload && (
-            <button
-              type="button"
-              onClick={onNavigateToUpload}
-              className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-5 py-3 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300"
-            >
-              <Award className="h-4 w-4" />
-              Open Class Rep Upload Studio
-            </button>
-          )}
+        {currentUser.role === 'CLASS_REP' && onNavigateToUpload && (
+          <button
+            type="button"
+            onClick={onNavigateToUpload}
+            className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-5 py-3 text-xs font-extrabold text-slate-950 shadow-md transition hover:bg-amber-300"
+          >
+            <Award className="h-4 w-4" />
+            Upload Past Questions & Materials
+          </button>
+        )}
       </div>
 
-      {/* Bookmarked Courses & Recent Downloads Grid (FR-14) */}
+      {/* Bookmarked Courses & Recent Downloads Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Bookmarked Courses */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2">
-              <Bookmark className="h-5 w-5 text-amber-500 fill-amber-500" />
+              <Bookmark className="h-5 w-5 fill-amber-500 text-amber-500" />
               <h2 className="text-base font-bold text-slate-900">
                 Bookmarked Courses ({bookmarkedCourses.length})
               </h2>
             </div>
-            <span className="text-xs text-slate-400">FR-14</span>
           </div>
 
           {bookmarkedCourses.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
               You haven&apos;t bookmarked any courses yet. Tap the bookmark icon on any course card
-              to save it here for exam week.
+              to save it here.
             </div>
           ) : (
             <div className="mt-4 space-y-3">
@@ -207,7 +214,7 @@ export function StudentDashboard({
           )}
         </div>
 
-        {/* Recent Downloads (FR-14) */}
+        {/* Recent Downloads */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2">
@@ -216,13 +223,11 @@ export function StudentDashboard({
                 Recent Downloads ({recentDownloads.length})
               </h2>
             </div>
-            <span className="text-xs text-slate-400">FR-14</span>
           </div>
 
           {recentDownloads.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              No recent downloads yet. Files you download from any course page will appear here for
-              quick re-access.
+              No recent downloads yet. Files you download from any course page will appear here.
             </div>
           ) : (
             <div className="mt-4 space-y-3">
@@ -245,7 +250,7 @@ export function StudentDashboard({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => onPreviewUpload(log.upload)}
@@ -270,15 +275,14 @@ export function StudentDashboard({
         </div>
       </div>
 
-      {/* Class Rep Authorisation Section & Profile Password Settings (FR-16, FR-17, FR-6) */}
+      {/* Class Rep Authorisation & Password Settings */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Class Rep Request Form & Status Tracker (2 cols) */}
-        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2">
               <FileBadge className="h-5 w-5 text-futa-700" />
               <h2 className="text-base font-bold text-slate-900">
-                Class Representative Authorisation (FR-16 & FR-17)
+                Class Representative Authorisation
               </h2>
             </div>
             <span
@@ -288,17 +292,16 @@ export function StudentDashboard({
                   : 'bg-slate-100 text-slate-700'
               }`}
             >
-              Current Status: {currentUser.role.replace('_', ' ')}
+              Status: {currentUser.role.replace('_', ' ')}
             </span>
           </div>
 
-          {/* Existing Request History */}
-          {myRequests.length > 0 && (
+          {myClassRepRequests.length > 0 && (
             <div className="mt-4 space-y-2.5">
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Your Application History
+                Application History
               </p>
-              {myRequests.map((req) => (
+              {myClassRepRequests.map((req) => (
                 <div
                   key={req.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs"
@@ -341,23 +344,24 @@ export function StudentDashboard({
                 <h3 className="text-sm font-bold">You Are an Authorised Class Representative</h3>
               </div>
               <p className="mt-1 text-xs text-emerald-800">
-                Your account is verified to publish past questions, test papers, and course
-                materials for your department. All uploads go live immediately.
+                Your account is verified to upload past questions, test papers, and course materials
+                for your department.
               </p>
             </div>
           ) : hasPendingRequest ? (
             <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-              <h3 className="text-sm font-bold">Application Under Admin Review (FR-17)</h3>
+              <h3 className="text-sm font-bold">Application Under Review</h3>
               <p className="mt-1 text-xs text-amber-800">
-                Only one pending request is permitted per student. You will receive an email
-                notification as soon as an administrator approves or reviews your request.
+                Your Class Representative application is currently in the review queue. You will
+                receive an email notification once a decision is made.
               </p>
             </div>
           ) : (
             <form onSubmit={handleClassRepSubmit} className="mt-5 space-y-4">
               <p className="text-xs text-slate-600">
-                Are you an elected departmental Class Rep? Submit your details and optional proof
-                (photo of Class Rep ID or HOD appointment letter) to unlock upload privileges.
+                Are you an elected departmental Class Representative? Submit your details and
+                optional proof (photo of Class Rep ID or HOD appointment letter) to request upload
+                access.
               </p>
 
               {requestFeedback && (
@@ -392,7 +396,7 @@ export function StudentDashboard({
                     required
                     value={matricNumber}
                     onChange={(e) => setMatricNumber(e.target.value)}
-                    placeholder="CSC/21/0412"
+                    placeholder="e.g. CSC/21/0412"
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase"
                   />
                 </div>
@@ -403,7 +407,7 @@ export function StudentDashboard({
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="0803..."
+                    placeholder="Enter phone number"
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
@@ -474,7 +478,7 @@ export function StudentDashboard({
                     type="text"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    placeholder="E.g. Elected 300L Class Rep for CSC..."
+                    placeholder="Optional note..."
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
@@ -482,20 +486,21 @@ export function StudentDashboard({
 
               <button
                 type="submit"
-                className="inline-flex items-center gap-2 rounded-xl bg-futa-700 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-futa-800"
+                disabled={isSubmittingReq}
+                className="inline-flex items-center gap-2 rounded-xl bg-futa-700 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-futa-800 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                Submit Class Rep Request
+                {isSubmittingReq ? 'Submitting...' : 'Submit Class Rep Request'}
               </button>
             </form>
           )}
         </div>
 
-        {/* Profile & Change Password Card (FR-6) */}
+        {/* Change Password Card */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-4">
             <KeyRound className="h-5 w-5 text-futa-700" />
-            <h2 className="text-base font-bold text-slate-900">Change Password (FR-6)</h2>
+            <h2 className="text-base font-bold text-slate-900">Change Password</h2>
           </div>
 
           <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-4">
@@ -540,9 +545,10 @@ export function StudentDashboard({
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
+              disabled={isSubmittingPwd}
+              className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
             >
-              Update Password
+              {isSubmittingPwd ? 'Updating...' : 'Update Password'}
             </button>
           </form>
         </div>
