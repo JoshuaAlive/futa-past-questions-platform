@@ -1,5 +1,6 @@
 import { PrismaClient, Role } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { SIMME_COURSE_OFFERINGS } from './simme-courses';
 
 const prisma = new PrismaClient();
 
@@ -21,6 +22,7 @@ async function main() {
   console.log('Seeding official FUTA Schools & Departments from FUTA_Academic_Structure.pdf...');
 
   // 1. Seed Official FUTA Schools (top-level selections as specified in FUTA_Academic_Structure.pdf)
+  // Note: SEET has been split into SIMME and SESE.
   const schoolsData = [
     { code: 'SAAT', name: 'School of Agriculture & Agricultural Technology (SAAT)' },
     { code: 'SOC', name: 'School of Computing (SOC)' },
@@ -32,7 +34,8 @@ async function main() {
     { code: 'SBMS', name: 'School of Basic Medical Sciences (SBMS)' },
     { code: 'SBCS', name: 'School of Basic Clinical Sciences (SBCS)' },
     { code: 'SCS', name: 'School of Clinical Sciences (SCS)' },
-    { code: 'SEET', name: 'School of Engineering & Engineering Technology (SEET)' },
+    { code: 'SIMME', name: 'School of Infrastructure, Mineral and Manufacturing Engineering (SIMME)' },
+    { code: 'SESE', name: 'School of Electrical Systems Engineering (SESE)' },
   ];
 
   const schoolMap: Record<string, string> = {};
@@ -119,10 +122,20 @@ async function main() {
     { schoolCode: 'SBMS', code: 'PIO', name: 'Physiology' },
     { schoolCode: 'SBMS', code: 'MDS', name: 'Medicine and Surgery (Pre-Clinicals)' },
     { schoolCode: 'SBMS', code: 'PUH', name: 'Public Health' },
+
+    // 11. School of Infrastructure, Mineral and Manufacturing Engineering (SIMME)
+    { schoolCode: 'SIMME', code: 'AGE', name: 'Agricultural Engineering' },
+    { schoolCode: 'SIMME', code: 'CEE', name: 'Chemical Engineering' },
+    { schoolCode: 'SIMME', code: 'CVE', name: 'Civil Engineering' },
+    { schoolCode: 'SIMME', code: 'IPE', name: 'Industrial and Production Engineering' },
+    { schoolCode: 'SIMME', code: 'MEE', name: 'Mechanical Engineering' },
+    { schoolCode: 'SIMME', code: 'MME', name: 'Metallurgical and Materials Engineering' },
+    { schoolCode: 'SIMME', code: 'MNE', name: 'Mining Engineering' },
   ];
 
+  const deptMap: Record<string, string> = {};
   for (const d of departmentsData) {
-    await prisma.department.upsert({
+    const dept = await prisma.department.upsert({
       where: { code: d.code },
       update: { name: d.name, schoolId: schoolMap[d.schoolCode] },
       create: {
@@ -131,9 +144,10 @@ async function main() {
         schoolId: schoolMap[d.schoolCode],
       },
     });
+    deptMap[d.code] = dept.id;
   }
 
-  // Remove any old department codes not in official FUTA_Academic_Structure.pdf
+  // Remove any old department codes not in official structure
   await prisma.department.deleteMany({
     where: {
       code: {
@@ -141,6 +155,88 @@ async function main() {
       },
     },
   });
+
+  // 2b. Seed SIMME Course Catalog & DepartmentCourse Offerings
+  const coursePrefixOwner: Record<string, string> = {
+    AGE: 'AGE',
+    CEE: 'CEE',
+    CVE: 'CVE',
+    IPE: 'IPE',
+    MEE: 'MEE',
+    MME: 'MME',
+    MNE: 'MNE',
+    CHE: 'CHE',
+    CSC: 'CSC',
+    CSP: 'CSP',
+    MTS: 'MTS',
+    AGY: 'AGY',
+    AGP: 'AGP',
+    APH: 'APH',
+    AEC: 'AEC',
+    EMT: 'EMT',
+    PMT: 'PMT',
+    // Fallbacks for service courses whose home department is not yet seeded (e.g. GNS, EEE, ENT)
+    GNS: 'MEE',
+    EEE: 'MEE',
+    ENT: 'IPE',
+  };
+
+  const courseMap: Record<string, string> = {};
+  const normalizeCode = (raw: string) => raw.trim().toUpperCase().replace(/\s+/g, ' ');
+
+  for (const offering of SIMME_COURSE_OFFERINGS) {
+    const code = normalizeCode(offering.code);
+    if (!courseMap[code]) {
+      const prefix = code.split(' ')[0];
+      const preferredOwnerCode = coursePrefixOwner[prefix];
+      const ownerDeptId =
+        (preferredOwnerCode && deptMap[preferredOwnerCode]) || deptMap[offering.departmentCode];
+
+      const course = await prisma.course.upsert({
+        where: { code },
+        update: {
+          name: offering.title,
+          level: offering.level,
+          semester: offering.semester,
+          creditUnits: offering.creditUnits,
+          departmentId: ownerDeptId,
+        },
+        create: {
+          code,
+          name: offering.title,
+          level: offering.level,
+          semester: offering.semester,
+          creditUnits: offering.creditUnits,
+          departmentId: ownerDeptId,
+        },
+      });
+      courseMap[code] = course.id;
+    }
+
+    const offeringDeptId = deptMap[offering.departmentCode];
+    await prisma.departmentCourse.upsert({
+      where: {
+        departmentId_courseId_semester: {
+          departmentId: offeringDeptId,
+          courseId: courseMap[code],
+          semester: offering.semester,
+        },
+      },
+      update: {
+        courseTitle: offering.title,
+        level: offering.level,
+        creditUnits: offering.creditUnits,
+      },
+      create: {
+        departmentId: offeringDeptId,
+        courseId: courseMap[code],
+        courseTitle: offering.title,
+        level: offering.level,
+        semester: offering.semester,
+        creditUnits: offering.creditUnits,
+      },
+    });
+  }
 
   // 3. Seed Only the Platform Administrator Account (as specified in PRD Section 5 & 7.2)
   const adminEmail = process.env.ADMIN_EMAIL || 'admin@futa.edu.ng';
@@ -163,7 +259,7 @@ async function main() {
   });
 
   console.log(
-    `Seed completed: ${schoolsData.length} Official FUTA Schools, ${departmentsData.length} Official Departments, 0 hardcoded courses. Admin seeded: ${admin.email}`,
+    `Seed completed: ${schoolsData.length} Official FUTA Schools, ${departmentsData.length} Official Departments, ${Object.keys(courseMap).length} unique Courses (${SIMME_COURSE_OFFERINGS.length} SIMME department offerings). Admin seeded: ${admin.email}`,
   );
 }
 

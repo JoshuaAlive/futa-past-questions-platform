@@ -34,15 +34,25 @@ export class AcademicService {
           orderBy: { name: 'asc' },
           include: {
             _count: {
-              select: { courses: true },
+              select: { courses: true, courseOfferings: true },
             },
           },
         },
       },
     });
 
-    await this.redis.set(cacheKey, JSON.stringify(schools), 300);
-    return schools;
+    const normalizedSchools = schools.map((school) => ({
+      ...school,
+      departments: school.departments.map((dept) => ({
+        ...dept,
+        _count: {
+          courses: Math.max(dept._count.courseOfferings, dept._count.courses),
+        },
+      })),
+    }));
+
+    await this.redis.set(cacheKey, JSON.stringify(normalizedSchools), 300);
+    return normalizedSchools;
   }
 
   /**
@@ -54,36 +64,82 @@ export class AcademicService {
     const skip = (page - 1) * limit;
 
     const where: Prisma.CourseWhereInput = {};
+    const andConditions: Prisma.CourseWhereInput[] = [];
 
     if (query.departmentId) {
-      where.departmentId = query.departmentId;
-    } else if (query.schoolId) {
-      where.department = { schoolId: query.schoolId };
-    }
-
-    if (query.level) {
-      where.level = query.level;
-    }
-
-    if (query.semester) {
-      where.semester = query.semester;
+      const offeringFilter: Prisma.DepartmentCourseWhereInput = {
+        departmentId: query.departmentId,
+        ...(query.level ? { level: query.level } : {}),
+        ...(query.semester ? { semester: query.semester } : {}),
+      };
+      const directFilter: Prisma.CourseWhereInput = {
+        departmentId: query.departmentId,
+        ...(query.level ? { level: query.level } : {}),
+        ...(query.semester ? { semester: query.semester } : {}),
+        departmentOfferings: { none: {} },
+      };
+      andConditions.push({
+        OR: [{ departmentOfferings: { some: offeringFilter } }, directFilter],
+      });
+    } else {
+      if (query.schoolId) {
+        andConditions.push({
+          OR: [
+            { department: { schoolId: query.schoolId } },
+            {
+              departmentOfferings: {
+                some: { department: { schoolId: query.schoolId } },
+              },
+            },
+          ],
+        });
+      }
+      if (query.level) {
+        andConditions.push({
+          OR: [
+            { level: query.level },
+            { departmentOfferings: { some: { level: query.level } } },
+          ],
+        });
+      }
+      if (query.semester) {
+        andConditions.push({
+          OR: [
+            { semester: query.semester },
+            { departmentOfferings: { some: { semester: query.semester } } },
+          ],
+        });
+      }
     }
 
     if (query.session) {
-      where.uploads = {
-        some: {
-          session: query.session,
-          status: UploadStatus.ACTIVE,
+      andConditions.push({
+        uploads: {
+          some: {
+            session: query.session,
+            status: UploadStatus.ACTIVE,
+          },
         },
-      };
+      });
     }
 
     if (query.search?.trim()) {
       const term = query.search.trim();
-      where.OR = [
-        { code: { contains: term, mode: 'insensitive' } },
-        { name: { contains: term, mode: 'insensitive' } },
-      ];
+      andConditions.push({
+        OR: [
+          { code: { contains: term, mode: 'insensitive' } },
+          { name: { contains: term, mode: 'insensitive' } },
+          {
+            departmentOfferings: {
+              some: { courseTitle: { contains: term, mode: 'insensitive' } },
+            },
+          },
+        ],
+      });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     const [total, courses, userBookmarks] = await Promise.all([
@@ -97,6 +153,18 @@ export class AcademicService {
           department: {
             include: { school: true },
           },
+          ...(query.departmentId
+            ? {
+                departmentOfferings: {
+                  where: {
+                    departmentId: query.departmentId,
+                    ...(query.level ? { level: query.level } : {}),
+                    ...(query.semester ? { semester: query.semester } : {}),
+                  },
+                  take: 1,
+                },
+              }
+            : {}),
           _count: {
             select: {
               uploads: {
@@ -116,11 +184,18 @@ export class AcademicService {
 
     const bookmarkedIds = new Set(userBookmarks.map((b) => b.courseId));
 
-    const data = courses.map((course) => ({
-      ...course,
-      activeUploadCount: course._count.uploads,
-      isBookmarked: bookmarkedIds.has(course.id),
-    }));
+    const data = courses.map((course) => {
+      const offering = 'departmentOfferings' in course ? course.departmentOfferings?.[0] : undefined;
+      return {
+        ...course,
+        name: offering?.courseTitle || course.name,
+        level: offering?.level ?? course.level,
+        semester: offering?.semester ?? course.semester,
+        creditUnits: offering?.creditUnits ?? course.creditUnits,
+        activeUploadCount: course._count.uploads,
+        isBookmarked: bookmarkedIds.has(course.id),
+      };
+    });
 
     return {
       data,
@@ -383,6 +458,15 @@ export class AcademicService {
         level: dto.level,
         semester: dto.semester,
         creditUnits: dto.creditUnits,
+        departmentOfferings: {
+          create: {
+            departmentId: dto.departmentId,
+            courseTitle: dto.name.trim(),
+            level: dto.level,
+            semester: dto.semester,
+            creditUnits: dto.creditUnits,
+          },
+        },
       },
       include: { department: { include: { school: true } } },
     });

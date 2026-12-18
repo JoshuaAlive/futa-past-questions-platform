@@ -39,8 +39,8 @@ export class CourseQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
-  limit?: number = 12;
+  @Max(1000)
+  limit?: number = 50;
 }
 
 export class CreateSchoolDto {

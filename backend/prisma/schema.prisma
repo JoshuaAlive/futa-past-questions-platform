@@ -66,38 +66,57 @@ model School {
 }
 
 model Department {
-  id               String            @id @default(uuid())
-  schoolId         String
-  school           School            @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-  name             String
-  code             String            @unique
-  courses          Course[]
-  users            User[]
-  classRepRequests ClassRepRequest[]
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  id                String             @id @default(uuid())
+  schoolId          String
+  school            School             @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  name              String
+  code              String             @unique
+  courses           Course[]
+  courseOfferings   DepartmentCourse[]
+  users             User[]
+  classRepRequests  ClassRepRequest[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
   @@unique([schoolId, name])
   @@index([schoolId])
 }
 
 model Course {
-  id           String     @id @default(uuid())
-  departmentId String
-  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
-  name         String
-  code         String     @unique
-  level        Int        // 200, 300, 400, 500
-  semester     Semester
-  creditUnits  Int
-  uploads      Upload[]
-  bookmarks    Bookmark[]
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id                  String             @id @default(uuid())
+  departmentId        String
+  department          Department         @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  name                String
+  code                String             @unique
+  level               Int                // 200, 300, 400, 500
+  semester            Semester
+  creditUnits         Int
+  departmentOfferings DepartmentCourse[]
+  uploads             Upload[]
+  bookmarks           Bookmark[]
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   @@index([departmentId, level, semester])
   @@index([code])
   @@index([level])
+}
+
+model DepartmentCourse {
+  id           String     @id @default(uuid())
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  courseId     String
+  course       Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseTitle  String?
+  level        Int        // 200, 300, 400, 500
+  semester     Semester
+  creditUnits  Int
+  createdAt    DateTime   @default(now())
+
+  @@unique([departmentId, courseId, semester])
+  @@index([departmentId, level, semester])
+  @@index([courseId])
 }
 
 model User {
