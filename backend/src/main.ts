@@ -11,6 +11,16 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api');
 
+  const httpAdapter = app.getHttpAdapter();
+  const statusHandler = (_req: unknown, res: { json: (body: Record<string, string>) => void }) => {
+    res.json({
+      name: 'FUTA Digital Past Questions API',
+      status: 'running',
+    });
+  };
+  httpAdapter.get('/', statusHandler);
+  httpAdapter.get('/api', statusHandler);
+
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
