@@ -8,7 +8,7 @@
     "render:build": "npm install --include=dev && npx prisma generate && npx prisma db push && npm run prisma:seed && npx nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",
-    "start:prod": "node dist/main",
+    "start:prod": "node dist/src/main",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
