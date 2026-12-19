@@ -4,6 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import * as path from 'path';
 import { AppModule } from './app.module';
+import { PrismaService } from './prisma/prisma.service';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -12,6 +13,8 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
 
   const httpAdapter = app.getHttpAdapter();
+  const prisma = app.get(PrismaService);
+
   const statusHandler = (_req: unknown, res: { json: (body: Record<string, string>) => void }) => {
     res.json({
       name: 'FUTA Digital Past Questions API',
@@ -20,6 +23,28 @@ async function bootstrap() {
   };
   httpAdapter.get('/', statusHandler);
   httpAdapter.get('/api', statusHandler);
+
+  const healthHandler = async (
+    _req: unknown,
+    res: { status: (code: number) => { json: (body: Record<string, unknown>) => void } },
+  ) => {
+    let dbUp = true;
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+    } catch {
+      dbUp = false;
+    }
+
+    res.status(dbUp ? 200 : 503).json({
+      status: dbUp ? 'ok' : 'degraded',
+      service: 'futa-digitalpq-api',
+      database: dbUp ? 'up' : 'down',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  };
+  httpAdapter.get('/health', healthHandler);
+  httpAdapter.get('/api/health', healthHandler);
 
   app.use(
     helmet({
