@@ -5,21 +5,7 @@ import { SIMME_COURSE_OFFERINGS } from './simme-courses';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('Cleaning any previously seeded sample courses, uploads, and demo student accounts...');
-
-  // Remove dummy accounts if they exist from earlier test seed
-  await prisma.user.deleteMany({
-    where: {
-      email: {
-        in: ['classrep.csc@futa.edu.ng', 'student.csc@futa.edu.ng'],
-      },
-    },
-  });
-
-  // Remove any previously seeded placeholder courses (courses will be seeded once supplied or added via Admin dashboard)
-  await prisma.course.deleteMany({});
-
-  console.log('Seeding official FUTA Schools & Departments from FUTA_Academic_Structure.pdf...');
+  console.log('Seeding official FUTA Schools & Departments from FUTA_Academic_Structure.pdf (non-destructive upsert)...');
 
   // 1. Seed Official FUTA Schools (top-level selections as specified in FUTA_Academic_Structure.pdf)
   // Note: SEET has been split into SIMME and SESE.
@@ -47,15 +33,6 @@ async function main() {
     });
     schoolMap[s.code] = school.id;
   }
-
-  // Remove any old school codes not in official FUTA_Academic_Structure.pdf
-  await prisma.school.deleteMany({
-    where: {
-      code: {
-        notIn: schoolsData.map((s) => s.code),
-      },
-    },
-  });
 
   // 2. Seed Official FUTA Departments from FUTA_Academic_Structure.pdf
   const departmentsData = [
@@ -146,15 +123,6 @@ async function main() {
     });
     deptMap[d.code] = dept.id;
   }
-
-  // Remove any old department codes not in official structure
-  await prisma.department.deleteMany({
-    where: {
-      code: {
-        notIn: departmentsData.map((d) => d.code),
-      },
-    },
-  });
 
   // 2b. Seed SIMME Course Catalog & DepartmentCourse Offerings
   const coursePrefixOwner: Record<string, string> = {
