@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "prisma generate && nest build",
-    "render:build": "npm install --include=dev && npx prisma generate && npx prisma db push && npm run prisma:seed && npx nest build",
+    "render:build": "npm install --include=dev && npx prisma generate && npx prisma db push && npx nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/src/main",
