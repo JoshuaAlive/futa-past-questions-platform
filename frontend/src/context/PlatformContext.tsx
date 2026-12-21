@@ -20,6 +20,19 @@ import {
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 const ACCESS_TOKEN_KEY = 'futa_digitalpq_access_token';
 const REFRESH_TOKEN_KEY = 'futa_digitalpq_refresh_token';
+const PUBLIC_AUTH_ENDPOINTS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/verify-otp',
+  '/auth/resend-otp',
+  '/auth/google',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/refresh',
+  '/auth/logout',
+]);
+
+let inFlightRefresh: Promise<{ accessToken: string; refreshToken?: string } | null> | null = null;
 
 export interface DuplicateConflictError {
   isDuplicate: true;
@@ -297,19 +310,33 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         headers,
       });
 
-      // Attempt token refresh on 401
+      // Attempt token refresh on 401 for protected endpoints (including /auth/me)
       if (res.status === 401 && typeof window !== 'undefined') {
         const storedRefresh = localStorage.getItem(REFRESH_TOKEN_KEY);
-        if (storedRefresh && !endpoint.startsWith('/auth/')) {
-          const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refreshToken: storedRefresh }),
-          });
-          if (refreshRes.ok) {
-            const data = await refreshRes.json();
-            setTokens(data.accessToken, data.refreshToken);
-            headers.set('Authorization', `Bearer ${data.accessToken}`);
+        const canRefresh = Boolean(storedRefresh) && !PUBLIC_AUTH_ENDPOINTS.has(endpoint.split('?')[0]);
+        if (canRefresh && storedRefresh) {
+          if (!inFlightRefresh) {
+            inFlightRefresh = (async () => {
+              try {
+                const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ refreshToken: storedRefresh }),
+                });
+                if (!refreshRes.ok) return null;
+                return await refreshRes.json();
+              } catch {
+                return null;
+              } finally {
+                inFlightRefresh = null;
+              }
+            })();
+          }
+
+          const refreshed = await inFlightRefresh;
+          if (refreshed?.accessToken) {
+            setTokens(refreshed.accessToken, refreshed.refreshToken);
+            headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
             return fetch(`${API_BASE}${endpoint}`, {
               ...options,
               headers,
@@ -423,7 +450,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     async function init() {
       await fetchStructure();
       const token = getToken();
-      if (!token) {
+      const refreshToken =
+        typeof window !== 'undefined' ? localStorage.getItem(REFRESH_TOKEN_KEY) : null;
+      if (!token && !refreshToken) {
         if (mounted) setIsAuthLoading(false);
         return;
       }
