@@ -11,15 +11,42 @@ interface EmailJob {
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private resend: Resend | null = null;
+  private readonly brevoApiKey: string | null = null;
   private readonly fromAddress: string;
+  private readonly senderName: string;
+  private readonly senderEmail: string;
   private queue: EmailJob[] = [];
   private isProcessing = false;
 
   constructor() {
-    this.fromAddress = process.env.EMAIL_FROM || 'FUTA DigitalPQ <onboarding@resend.dev>';
-    if (process.env.RESEND_API_KEY) {
-      this.resend = new Resend(process.env.RESEND_API_KEY);
+    this.fromAddress = process.env.EMAIL_FROM || 'FUTA StudyHub <onboarding@resend.dev>';
+    const parsed = this.parseFromAddress(this.fromAddress);
+    this.senderName = parsed.name;
+    this.senderEmail = parsed.email;
+
+    if (process.env.BREVO_API_KEY?.trim()) {
+      this.brevoApiKey = process.env.BREVO_API_KEY.trim();
+      this.logger.log(`Email provider initialized: Brevo (sender: ${this.senderEmail})`);
+    } else if (process.env.RESEND_API_KEY?.trim()) {
+      this.resend = new Resend(process.env.RESEND_API_KEY.trim());
+      this.logger.log(`Email provider initialized: Resend (sender: ${this.senderEmail})`);
+    } else {
+      this.logger.warn('No BREVO_API_KEY or RESEND_API_KEY configured; emails will be logged to console only.');
     }
+  }
+
+  private parseFromAddress(raw: string): { name: string; email: string } {
+    const match = raw.match(/^(.*?)<([^>]+)>$/);
+    if (match) {
+      return {
+        name: match[1].trim().replace(/^["']|["']$/g, '') || 'FUTA StudyHub',
+        email: match[2].trim(),
+      };
+    }
+    return {
+      name: 'FUTA StudyHub',
+      email: raw.trim(),
+    };
   }
 
   /**
@@ -41,14 +68,46 @@ export class EmailService {
       if (!job) continue;
 
       try {
-        if (this.resend) {
-          await this.resend.emails.send({
+        if (this.brevoApiKey) {
+          const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+              'api-key': this.brevoApiKey,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              sender: {
+                name: this.senderName,
+                email: this.senderEmail,
+              },
+              to: [{ email: job.to }],
+              subject: job.subject,
+              htmlContent: job.html,
+            }),
+          });
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            this.logger.error(`Brevo failed for ${job.to} (HTTP ${response.status}): ${errorText}`);
+            continue;
+          }
+
+          this.logger.log(`Transactional email sent via Brevo to ${job.to}: ${job.subject}`);
+        } else if (this.resend) {
+          const { error } = await this.resend.emails.send({
             from: this.fromAddress,
             to: job.to,
             subject: job.subject,
             html: job.html,
           });
-          this.logger.log(`Transactional email sent to ${job.to}: ${job.subject}`);
+
+          if (error) {
+            this.logger.error(`Resend failed for ${job.to}: ${error.message}`);
+            continue;
+          }
+
+          this.logger.log(`Transactional email sent via Resend to ${job.to}: ${job.subject}`);
         } else {
           this.logger.log(
             `[DEV EMAIL PREVIEW] To: ${job.to} | Subject: ${job.subject} | Content: ${job.html.replace(/<[^>]+>/g, ' ').trim()}`,
