@@ -121,7 +121,7 @@ export class AcademicController {
 
   @Post('courses')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.ADMIN)
+  @Roles(Role.ADMIN, Role.CLASS_REP)
   createCourse(@Body() dto: CreateCourseDto) {
     return this.academicService.createCourse(dto);
   }

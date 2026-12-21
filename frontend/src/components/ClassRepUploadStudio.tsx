@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Fingerprint,
   Lock,
+  Plus,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     createUpload,
     updateUploadMetadata,
     deleteUpload,
+    createCourse,
   } = usePlatform();
 
   const [departmentId, setDepartmentId] = useState(
@@ -74,6 +76,23 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
   const [editSession, setEditSession] = useState('');
   const [editSemester, setEditSemester] = useState<Semester>('FIRST');
   const [editType, setEditType] = useState<UploadType>('PAST_QUESTION');
+
+  // Add Course state (Class Rep can add missing courses only)
+  const [newCourseDeptId, setNewCourseDeptId] = useState(
+    currentUser?.departmentId || departments[0]?.id || '',
+  );
+  const [newCourseCode, setNewCourseCode] = useState('');
+  const [newCourseName, setNewCourseName] = useState('');
+  const [newCourseLevel, setNewCourseLevel] = useState<200 | 300 | 400 | 500>(
+    currentUser?.level || 200,
+  );
+  const [newCourseSemester, setNewCourseSemester] = useState<Semester>('FIRST');
+  const [newCourseUnits, setNewCourseUnits] = useState(3);
+  const [isAddingCourse, setIsAddingCourse] = useState(false);
+  const [courseFeedback, setCourseFeedback] = useState<{
+    success: boolean;
+    message: string;
+  } | null>(null);
 
   if (!currentUser || (currentUser.role !== 'CLASS_REP' && currentUser.role !== 'ADMIN')) {
     return (
@@ -161,6 +180,39 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
       type: editType,
     });
     setEditingUpload(null);
+  };
+
+  const handleAddCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetDeptId = newCourseDeptId || currentUser?.departmentId || departments[0]?.id || '';
+    if (!targetDeptId || !newCourseCode.trim() || !newCourseName.trim()) {
+      setCourseFeedback({
+        success: false,
+        message: 'Please fill in the department, course code, and course title.',
+      });
+      return;
+    }
+
+    setIsAddingCourse(true);
+    setCourseFeedback(null);
+    const res = await createCourse({
+      departmentId: targetDeptId,
+      code: newCourseCode.trim().toUpperCase(),
+      name: newCourseName.trim(),
+      level: newCourseLevel,
+      semester: newCourseSemester,
+      creditUnits: Number(newCourseUnits),
+    });
+    setIsAddingCourse(false);
+    setCourseFeedback(res);
+
+    if (res.success) {
+      setDepartmentId(targetDeptId);
+      setLevel(newCourseLevel);
+      setSemester(newCourseSemester);
+      setNewCourseCode('');
+      setNewCourseName('');
+    }
   };
 
   return (
@@ -346,6 +398,12 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
                   ))
                 )}
               </select>
+              <a
+                href="#add-course-card"
+                className="mt-1 inline-block text-[11px] font-semibold text-futa-700 hover:underline"
+              >
+                Course missing? Add it below
+              </a>
             </div>
           </div>
 
@@ -571,6 +629,112 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
             })}
           </div>
         )}
+      </div>
+
+      {/* Add Course Card (Class Rep can add missing courses only) */}
+      <div
+        id="add-course-card"
+        className="max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
+        <h3 className="text-sm font-bold text-slate-900">Add Course</h3>
+
+        {courseFeedback && (
+          <div
+            className={`mt-3 rounded-xl border p-3 text-xs font-medium ${
+              courseFeedback.success
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+          >
+            {courseFeedback.message}
+          </div>
+        )}
+
+        <form onSubmit={handleAddCourse} className="mt-3 space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Department</label>
+            <select
+              value={newCourseDeptId || currentUser?.departmentId || departments[0]?.id || ''}
+              onChange={(e) => setNewCourseDeptId(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-futa-600 focus:outline-none"
+            >
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.code} — {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">Course Code</label>
+              <input
+                type="text"
+                required
+                value={newCourseCode}
+                onChange={(e) => setNewCourseCode(e.target.value)}
+                placeholder="E.G. CSC 201"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase focus:border-futa-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">Credit Units</label>
+              <input
+                type="number"
+                required
+                min={1}
+                max={12}
+                value={newCourseUnits}
+                onChange={(e) => setNewCourseUnits(Number(e.target.value))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-futa-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">Course Title</label>
+            <input
+              type="text"
+              required
+              value={newCourseName}
+              onChange={(e) => setNewCourseName(e.target.value)}
+              placeholder="Course title"
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-futa-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <select
+              value={newCourseLevel}
+              onChange={(e) => setNewCourseLevel(Number(e.target.value) as 200 | 300 | 400 | 500)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-futa-600 focus:outline-none"
+            >
+              {LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl} Level
+                </option>
+              ))}
+            </select>
+            <select
+              value={newCourseSemester}
+              onChange={(e) => setNewCourseSemester(e.target.value as Semester)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-futa-600 focus:outline-none"
+            >
+              <option value="FIRST">First Semester</option>
+              <option value="SECOND">Second Semester</option>
+            </select>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isAddingCourse}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-futa-700 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-futa-800 disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            {isAddingCourse ? 'Adding Course...' : 'Add Course'}
+          </button>
+        </form>
       </div>
 
       {editingUpload && (
