@@ -1,10 +1,12 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AiJobStatus, UploadStatus, UploadType } from '@prisma/client';
+import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { GeminiProvider } from './gemini.provider';
+import { ParsedQuestion } from './ai.types';
 
 const SUPPORTED_EXTRACTION_MIME_TYPES = new Set([
   'application/pdf',
@@ -20,6 +22,9 @@ export class AiService {
   private readonly queue: string[] = [];
   private readonly queuedIds = new Set<string>();
   private isProcessing = false;
+  private readonly summaryQueue: string[] = [];
+  private readonly queuedSummaryCourseIds = new Set<string>();
+  private isProcessingSummary = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -375,6 +380,7 @@ export class AiService {
       this.logger.log(
         `P0 extraction completed for ${upload.course.code} (${uploadId}) — ${result.questions.length} question(s), ${result.topics.length} topic(s).`,
       );
+      this.enqueueCourseSummary(upload.courseId);
     } catch (err) {
       const message = (err as Error).message || 'Extraction failed';
       await this.prisma.uploadAiArtifact.update({
@@ -402,5 +408,233 @@ export class AiService {
     const relativePath = fileUrl.replace(/^\/+/, '');
     const absolutePath = path.join(process.cwd(), relativePath);
     return fs.readFile(absolutePath);
+  }
+
+  // =========================================================================
+  // P1 — Repeated Topics & Exam Pattern Analyzer (per-course, sourceHash cached)
+  // =========================================================================
+
+  enqueueCourseSummary(courseId: string): void {
+    if (!this.isEnabled) return;
+    if (this.queuedSummaryCourseIds.has(courseId)) return;
+
+    this.queuedSummaryCourseIds.add(courseId);
+    this.summaryQueue.push(courseId);
+
+    if (!this.isProcessingSummary) {
+      setImmediate(() => this.processSummaryQueue());
+    }
+  }
+
+  async getCourseRepeatedTopics(courseId: string) {
+    const cacheKey = `ai:course-summary:${courseId}`;
+    const cached = await this.redis.get(cacheKey);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+
+    const summary = await this.prisma.courseTopicSummary.findUnique({
+      where: { courseId },
+      select: {
+        id: true,
+        courseId: true,
+        sourceHash: true,
+        status: true,
+        summaryJson: true,
+        sessionsCovered: true,
+        modelUsed: true,
+        errorMessage: true,
+        updatedAt: true,
+      },
+    });
+
+    const response = summary
+      ? { available: summary.status === AiJobStatus.COMPLETED, summary }
+      : { available: false, summary: null };
+
+    if (summary?.status === AiJobStatus.COMPLETED) {
+      await this.redis.set(cacheKey, JSON.stringify(response), 3600);
+    }
+
+    return response;
+  }
+
+  async triggerCourseSummary(courseId: string, force = false) {
+    if (!this.isEnabled) {
+      return {
+        queued: false,
+        message: 'AI is currently disabled. Set AI_ENABLED=true and GEMINI_API_KEY on the backend.',
+      };
+    }
+
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      select: { id: true, code: true },
+    });
+    if (!course) {
+      throw new NotFoundException('Course not found.');
+    }
+
+    if (force) {
+      await this.prisma.courseTopicSummary.deleteMany({ where: { courseId } });
+    }
+
+    await this.redis.del(`ai:course-summary:${courseId}`);
+    this.enqueueCourseSummary(courseId);
+
+    return {
+      queued: true,
+      message: `Repeated topics summary queued for ${course.code}.`,
+    };
+  }
+
+  private async processSummaryQueue(): Promise<void> {
+    if (this.isProcessingSummary) return;
+    this.isProcessingSummary = true;
+
+    while (this.summaryQueue.length > 0) {
+      const courseId = this.summaryQueue.shift();
+      if (!courseId) continue;
+
+      try {
+        await this.runCourseSummaryJob(courseId);
+      } catch (err) {
+        this.logger.error(
+          `Unexpected error in course summary job for ${courseId}: ${(err as Error).message}`,
+        );
+      } finally {
+        this.queuedSummaryCourseIds.delete(courseId);
+      }
+    }
+
+    this.isProcessingSummary = false;
+  }
+
+  private async runCourseSummaryJob(courseId: string): Promise<void> {
+    const course = await this.prisma.course.findUnique({
+      where: { id: courseId },
+      select: { id: true, code: true, name: true },
+    });
+    if (!course) return;
+
+    const uploads = await this.prisma.upload.findMany({
+      where: {
+        courseId,
+        status: UploadStatus.ACTIVE,
+        type: { in: [UploadType.PAST_QUESTION, UploadType.TEST_QUESTION] },
+        aiArtifact: { status: AiJobStatus.COMPLETED },
+      },
+      orderBy: [{ session: 'desc' }, { createdAt: 'desc' }],
+      take: 12,
+      include: {
+        aiArtifact: true,
+      },
+    });
+
+    if (uploads.length === 0) {
+      return;
+    }
+
+    const sourceHash = crypto
+      .createHash('sha256')
+      .update(
+        uploads
+          .map((u) => `${u.id}:${u.fileHash}:${u.session}:${u.semester}`)
+          .sort()
+          .join('|'),
+      )
+      .digest('hex');
+
+    const existing = await this.prisma.courseTopicSummary.findUnique({
+      where: { courseId },
+    });
+
+    if (existing?.status === AiJobStatus.COMPLETED && existing.sourceHash === sourceHash) {
+      this.logger.log(`Course summary for ${course.code} is already up to date (sourceHash match).`);
+      return;
+    }
+
+    const reqKey = this.getTodayKey('requests');
+    const usedToday = Number((await this.redis.get(reqKey)) || 0);
+    if (usedToday >= this.dailyMaxRequests) {
+      this.logger.warn(
+        `Daily AI request cap (${this.dailyMaxRequests}) reached; pausing summary for ${course.code}.`,
+      );
+      return;
+    }
+
+    await this.prisma.courseTopicSummary.upsert({
+      where: { courseId },
+      update: { sourceHash, status: AiJobStatus.PROCESSING, errorMessage: null },
+      create: { courseId, sourceHash, status: AiJobStatus.PROCESSING },
+    });
+
+    try {
+      const papers = uploads.map((u) => {
+        const rawTopics = Array.isArray(u.aiArtifact?.topics)
+          ? (u.aiArtifact?.topics as string[])
+          : [];
+        const rawQuestions = Array.isArray(u.aiArtifact?.parsedQuestions)
+          ? (u.aiArtifact?.parsedQuestions as unknown as ParsedQuestion[])
+          : [];
+        return {
+          session: u.session,
+          semester: u.semester,
+          type: u.type,
+          topics: rawTopics,
+          questionSummaries: rawQuestions.map(
+            (q) => `Q${q.number}: ${q.text.slice(0, 120)}`,
+          ),
+        };
+      });
+
+      const result = await this.gemini.summarizeRepeatedTopics({
+        courseCode: course.code,
+        courseName: course.name,
+        papers,
+      });
+
+      await this.prisma.courseTopicSummary.update({
+        where: { courseId },
+        data: {
+          sourceHash,
+          status: AiJobStatus.COMPLETED,
+          summaryJson: {
+            overview: result.overview,
+            topics: result.topics,
+          } as unknown as object,
+          sessionsCovered: result.sessionsCovered as unknown as object,
+          modelUsed: result.modelUsed,
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+          errorMessage: null,
+        },
+      });
+
+      await this.redis.set(reqKey, String(usedToday + 1), 86400);
+      const tokenKey = this.getTodayKey('tokens');
+      const prevTokens = Number((await this.redis.get(tokenKey)) || 0);
+      await this.redis.set(
+        tokenKey,
+        String(prevTokens + result.inputTokens + result.outputTokens),
+        86400,
+      );
+
+      await this.redis.del(`ai:course-summary:${courseId}`);
+      this.logger.log(
+        `P1 course summary completed for ${course.code} — ${result.topics.length} repeated topic(s) across ${result.sessionsCovered.length} session(s).`,
+      );
+    } catch (err) {
+      const message = (err as Error).message || 'Course summary failed';
+      await this.prisma.courseTopicSummary.update({
+        where: { courseId },
+        data: {
+          status: AiJobStatus.FAILED,
+          errorMessage: message.slice(0, 500),
+        },
+      });
+      await this.redis.del(`ai:course-summary:${courseId}`);
+      this.logger.error(`P1 course summary failed for ${course.code}: ${message}`);
+    }
   }
 }

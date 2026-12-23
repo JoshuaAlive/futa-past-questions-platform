@@ -143,3 +143,25 @@ export interface UploadAiArtifact {
   errorMessage?: string | null;
   updatedAt: string;
 }
+
+export interface RepeatedTopicItem {
+  topic: string;
+  frequency: number;
+  sessions: string[];
+  priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  note: string;
+}
+
+export interface CourseTopicSummary {
+  id: string;
+  courseId: string;
+  sourceHash: string;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  summaryJson?: {
+    overview: string;
+    topics: RepeatedTopicItem[];
+  } | null;
+  sessionsCovered?: string[] | null;
+  modelUsed?: string | null;
+  updatedAt: string;
+}

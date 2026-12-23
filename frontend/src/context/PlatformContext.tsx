@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   ClassRepRequestItem,
   Course,
+  CourseTopicSummary,
   Department,
   DownloadLogItem,
   ReportItem,
@@ -242,6 +243,9 @@ interface PlatformContextValue {
   fetchUploadAiArtifact: (
     uploadId: string,
   ) => Promise<{ available: boolean; artifact: UploadAiArtifact | null }>;
+  fetchCourseRepeatedTopics: (
+    courseId: string,
+  ) => Promise<{ available: boolean; summary: CourseTopicSummary | null }>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | undefined>(undefined);
@@ -1170,6 +1174,21 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     [apiFetch],
   );
 
+  const fetchCourseRepeatedTopics = useCallback(
+    async (
+      courseId: string,
+    ): Promise<{ available: boolean; summary: CourseTopicSummary | null }> => {
+      try {
+        const res = await apiFetch(`/ai/courses/${courseId}/repeated-topics`);
+        if (!res.ok) return { available: false, summary: null };
+        return await res.json();
+      } catch {
+        return { available: false, summary: null };
+      }
+    },
+    [apiFetch],
+  );
+
   return (
     <PlatformContext.Provider
       value={{
@@ -1221,6 +1240,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         createCourse,
         deleteCourse,
         fetchUploadAiArtifact,
+        fetchCourseRepeatedTopics,
       }}
     >
       {children}

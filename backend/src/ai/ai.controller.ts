@@ -21,6 +21,12 @@ export class AiController {
     return this.aiService.getUploadArtifact(uploadId);
   }
 
+  @Get('courses/:courseId/repeated-topics')
+  @UseGuards(JwtAuthGuard)
+  getCourseRepeatedTopics(@Param('courseId') courseId: string) {
+    return this.aiService.getCourseRepeatedTopics(courseId);
+  }
+
   @Post('admin/uploads/:uploadId/extract')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
@@ -29,6 +35,16 @@ export class AiController {
     @Query('force') force?: string,
   ) {
     return this.aiService.triggerExtractionForUpload(uploadId, force === 'true');
+  }
+
+  @Post('admin/courses/:courseId/summarize')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  triggerCourseSummary(
+    @Param('courseId') courseId: string,
+    @Query('force') force?: string,
+  ) {
+    return this.aiService.triggerCourseSummary(courseId, force === 'true');
   }
 
   @Post('admin/backfill')

@@ -1,9 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   AiProviderAdapter,
+  CourseSummaryInput,
+  CourseSummaryResult,
   PaperExtractionInput,
   PaperExtractionResult,
   ParsedQuestion,
+  RepeatedTopicItem,
 } from './ai.types';
 
 interface GeminiApiResponse {
@@ -113,6 +116,136 @@ export class GeminiProvider implements AiProviderAdapter {
       extractedText: String(parsed.extractedText || '').trim(),
       questions: this.normalizeQuestions(parsed.questions),
       topics: this.normalizeTopics(parsed.topics),
+      modelUsed: this.fastModel,
+      inputTokens: data.usageMetadata?.promptTokenCount || 0,
+      outputTokens: data.usageMetadata?.candidatesTokenCount || 0,
+    };
+  }
+
+  async summarizeRepeatedTopics(input: CourseSummaryInput): Promise<CourseSummaryResult> {
+    if (!this.apiKey) {
+      throw new Error('GEMINI_API_KEY is not configured.');
+    }
+
+    const sessionsCovered = Array.from(new Set(input.papers.map((p) => p.session))).sort((a, b) =>
+      b.localeCompare(a),
+    );
+
+    const papersText = input.papers
+      .map((p, idx) => {
+        const topicsLine = p.topics.length > 0 ? p.topics.join(', ') : 'None extracted';
+        const qLine =
+          p.questionSummaries.length > 0 ? p.questionSummaries.slice(0, 20).join(' | ') : 'N/A';
+        return `Paper ${idx + 1}: ${p.session} ${p.semester} (${p.type})\nTopics: ${topicsLine}\nQuestions: ${qLine}`;
+      })
+      .join('\n\n');
+
+    const prompt = [
+      `You are an academic exam-pattern analyst for Federal University of Technology Akure (FUTA).`,
+      `Course: ${input.courseCode} — ${input.courseName}`,
+      ``,
+      `Analyze the extracted topics and question patterns from these past papers:`,
+      papersText,
+      ``,
+      `Return ONLY valid JSON matching this exact schema:`,
+      `{`,
+      `  "overview": "1-2 concise sentences summarizing what students should prioritize when revising this course.",`,
+      `  "topics": [`,
+      `    {`,
+      `      "topic": "Canonical Topic Name",`,
+      `      "frequency": 3,`,
+      `      "sessions": ["2024/2025", "2023/2024", "2021/2022"],`,
+      `      "priority": "HIGH",`,
+      `      "note": "Short 1-sentence tip on how this topic is usually tested."`,
+      `    }`,
+      `  ]`,
+      `}`,
+      ``,
+      `Rules:`,
+      `- Merge synonymous topic names across papers into one canonical topic name.`,
+      `- Only cite sessions that actually appear in the input papers above.`,
+      `- Order topics from highest frequency/priority to lowest (max 12 topics).`,
+      `- Set priority to "HIGH" if repeated in 2+ sessions (or clearly core), "MEDIUM" for moderately recurring, "LOW" for single-appearance topics.`,
+    ].join('\n');
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.fastModel)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    const data = (await response.json()) as GeminiApiResponse;
+    if (!response.ok || data.error) {
+      const msg = data.error?.message || `HTTP ${response.status}`;
+      this.logger.error(`Gemini course summary failed: ${msg}`);
+      throw new Error(`Gemini API error: ${msg}`);
+    }
+
+    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    if (!rawText) {
+      throw new Error('Gemini returned an empty summary response.');
+    }
+
+    const parsed = this.parseJsonPayload(rawText) as {
+      overview?: unknown;
+      topics?: unknown;
+    };
+
+    const allowedSessions = new Set(sessionsCovered);
+    const topics: RepeatedTopicItem[] = Array.isArray(parsed.topics)
+      ? parsed.topics
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const obj = item as Record<string, unknown>;
+            const topic = String(obj.topic || '').trim();
+            if (!topic) return null;
+            const rawSessions = Array.isArray(obj.sessions) ? obj.sessions : [];
+            const sessions = Array.from(
+              new Set(
+                rawSessions
+                  .map((s) => String(s || '').trim())
+                  .filter((s) => allowedSessions.has(s)),
+              ),
+            ).sort((a, b) => b.localeCompare(a));
+            const rawPriority = String(obj.priority || 'MEDIUM').toUpperCase();
+            const priority: 'HIGH' | 'MEDIUM' | 'LOW' =
+              rawPriority === 'HIGH' || rawPriority === 'LOW' ? rawPriority : 'MEDIUM';
+            const frequency = Math.max(
+              sessions.length || 1,
+              Number(obj.frequency) || sessions.length || 1,
+            );
+            return {
+              topic,
+              frequency,
+              sessions,
+              priority,
+              note: String(obj.note || '').trim(),
+            };
+          })
+          .filter((t): t is RepeatedTopicItem => t !== null)
+          .sort((a, b) => b.frequency - a.frequency)
+          .slice(0, 12)
+      : [];
+
+    return {
+      topics,
+      overview: String(parsed.overview || '').trim(),
+      sessionsCovered,
       modelUsed: this.fastModel,
       inputTokens: data.usageMetadata?.promptTokenCount || 0,
       outputTokens: data.usageMetadata?.candidatesTokenCount || 0,

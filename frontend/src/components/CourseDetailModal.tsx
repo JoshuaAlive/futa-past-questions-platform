@@ -5,6 +5,8 @@ import {
   Bookmark,
   BookOpen,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   FileCheck2,
@@ -13,9 +15,10 @@ import {
   Layers,
   Loader2,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { Course, UploadItem, UploadType } from '../lib/types';
+import { Course, CourseTopicSummary, UploadItem, UploadType } from '../lib/types';
 import { usePlatform } from '../context/PlatformContext';
 import { formatBytes } from '../lib/hash';
 
@@ -34,10 +37,18 @@ export function CourseDetailModal({
   onDownload,
   onReport,
 }: CourseDetailModalProps) {
-  const { bookmarks, toggleBookmark, departments, fetchCourseDetail } = usePlatform();
+  const {
+    bookmarks,
+    toggleBookmark,
+    departments,
+    fetchCourseDetail,
+    fetchCourseRepeatedTopics,
+  } = usePlatform();
   const [activeTab, setActiveTab] = useState<UploadType>('PAST_QUESTION');
   const [sessionFilter, setSessionFilter] = useState<string>('ALL');
   const [isLoading, setIsLoading] = useState(false);
+  const [topicSummary, setTopicSummary] = useState<CourseTopicSummary | null>(null);
+  const [showRepeatedTopics, setShowRepeatedTopics] = useState(true);
   const [grouped, setGrouped] = useState<{
     pastQuestions: UploadItem[];
     testQuestions: UploadItem[];
@@ -67,6 +78,20 @@ export function CourseDetailModal({
       active = false;
     };
   }, [course, sessionFilter, fetchCourseDetail]);
+
+  useEffect(() => {
+    setTopicSummary(null);
+    if (!course) return;
+    let active = true;
+    fetchCourseRepeatedTopics(course.id).then((res) => {
+      if (active && res.available && res.summary) {
+        setTopicSummary(res.summary);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [course, fetchCourseRepeatedTopics]);
 
   if (!course) return null;
 
@@ -196,6 +221,81 @@ export function CourseDetailModal({
 
         {/* Grouped Items List */}
         <div className="flex-1 space-y-3 overflow-y-auto p-5 sm:p-7">
+          {topicSummary?.summaryJson && topicSummary.summaryJson.topics?.length > 0 && (
+            <div className="rounded-2xl border border-futa-200 bg-gradient-to-br from-futa-50/80 via-white to-indigo-50/50 p-4 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setShowRepeatedTopics((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-futa-700 text-white">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-futa-950 sm:text-sm">
+                      High-Yield Topics
+                    </h4>
+                    <p className="text-[11px] text-slate-600">
+                      Analyzed across {(topicSummary.sessionsCovered || []).length} session(s)
+                      {(topicSummary.sessionsCovered || []).length > 0
+                        ? ` (${(topicSummary.sessionsCovered || []).slice(0, 4).join(', ')})`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+                {showRepeatedTopics ? (
+                  <ChevronUp className="h-4 w-4 text-slate-500" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-slate-500" />
+                )}
+              </button>
+
+              {showRepeatedTopics && (
+                <div className="mt-3 space-y-2.5 border-t border-futa-100 pt-3">
+                  {topicSummary.summaryJson.overview && (
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      {topicSummary.summaryJson.overview}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {topicSummary.summaryJson.topics.map((item) => (
+                      <div
+                        key={item.topic}
+                        className="rounded-xl border border-slate-200 bg-white p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-900">{item.topic}</p>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              item.priority === 'HIGH'
+                                ? 'bg-rose-100 text-rose-800'
+                                : item.priority === 'MEDIUM'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {item.priority}
+                          </span>
+                        </div>
+                        {item.note && (
+                          <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                            {item.note}
+                          </p>
+                        )}
+                        {item.sessions.length > 0 && (
+                          <p className="mt-1.5 text-[10px] font-semibold text-futa-700">
+                            Seen in: {item.sessions.join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-12 text-slate-500">
               <Loader2 className="h-7 w-7 animate-spin text-futa-700" />

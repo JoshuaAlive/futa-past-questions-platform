@@ -23,7 +23,37 @@ export interface PaperExtractionInput {
   fileBuffer: Buffer;
 }
 
+export interface RepeatedTopicItem {
+  topic: string;
+  frequency: number;
+  sessions: string[];
+  priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  note: string;
+}
+
+export interface CourseSummaryInput {
+  courseCode: string;
+  courseName: string;
+  papers: Array<{
+    session: string;
+    semester: string;
+    type: string;
+    topics: string[];
+    questionSummaries: string[];
+  }>;
+}
+
+export interface CourseSummaryResult {
+  topics: RepeatedTopicItem[];
+  overview: string;
+  sessionsCovered: string[];
+  modelUsed: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface AiProviderAdapter {
   readonly isConfigured: boolean;
   extractPaperContent(input: PaperExtractionInput): Promise<PaperExtractionResult>;
+  summarizeRepeatedTopics(input: CourseSummaryInput): Promise<CourseSummaryResult>;
 }
