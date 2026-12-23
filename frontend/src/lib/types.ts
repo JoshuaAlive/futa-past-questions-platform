@@ -125,3 +125,21 @@ export interface DownloadLogItem {
   createdAt: string;
   upload: UploadItem;
 }
+
+export interface ParsedAiQuestion {
+  number: string;
+  text: string;
+  topics: string[];
+}
+
+export interface UploadAiArtifact {
+  id: string;
+  uploadId: string;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  extractedText?: string | null;
+  parsedQuestions?: ParsedAiQuestion[] | null;
+  topics?: string[] | null;
+  modelUsed?: string | null;
+  errorMessage?: string | null;
+  updatedAt: string;
+}

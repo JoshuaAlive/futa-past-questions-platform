@@ -55,6 +55,20 @@ enum OtpPurpose {
   PASSWORD_RESET
 }
 
+enum AiJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ExplanationStatus {
+  READY
+  FLAGGED
+  REGENERATING
+  FAILED
+}
+
 model School {
   id          String       @id @default(uuid())
   name        String       @unique
@@ -94,6 +108,7 @@ model Course {
   departmentOfferings DepartmentCourse[]
   uploads             Upload[]
   bookmarks           Bookmark[]
+  topicSummary        CourseTopicSummary?
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
@@ -201,6 +216,8 @@ model Upload {
 
   reports      Report[]
   downloadLogs DownloadLog[]
+  aiArtifact   UploadAiArtifact?
+  explanations QuestionExplanation[]
 
   @@index([courseId, session, semester, type])
   @@index([uploaderId])
@@ -271,4 +288,65 @@ model RefreshToken {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+// ============================================================================
+// AI Study Assistant Artifacts (Additive — Compute Once, Serve Many)
+// ============================================================================
+
+model UploadAiArtifact {
+  id              String      @id @default(uuid())
+  uploadId        String      @unique
+  upload          Upload      @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  fileHash        String
+  status          AiJobStatus @default(PENDING)
+  extractedText   String?
+  parsedQuestions Json?
+  topics          Json?
+  modelUsed       String?
+  inputTokens     Int?
+  outputTokens    Int?
+  errorMessage    String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([fileHash])
+  @@index([status])
+}
+
+model CourseTopicSummary {
+  id              String      @id @default(uuid())
+  courseId        String      @unique
+  course          Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  sourceHash      String
+  status          AiJobStatus @default(PENDING)
+  summaryJson     Json?
+  sessionsCovered Json?
+  modelUsed       String?
+  inputTokens     Int?
+  outputTokens    Int?
+  errorMessage    String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([status])
+}
+
+model QuestionExplanation {
+  id                  String            @id @default(uuid())
+  uploadId            String
+  upload              Upload            @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  questionNumber      String
+  status              ExplanationStatus @default(READY)
+  explanationMarkdown String
+  flagCount           Int               @default(0)
+  modelUsed           String?
+  inputTokens         Int?
+  outputTokens        Int?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@unique([uploadId, questionNumber])
+  @@index([uploadId])
+  @@index([status])
 }

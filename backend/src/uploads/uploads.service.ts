@@ -8,6 +8,7 @@ import {
 import { ReportStatus, Role, UploadStatus, UploadType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { AiService } from '../ai/ai.service';
 import { CreateUploadDto, ReportUploadDto, UpdateUploadMetadataDto } from './dto/upload.dto';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class UploadsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storageService: StorageService,
+    private readonly aiService: AiService,
   ) {
     this.reportThreshold = Number(process.env.REPORT_AUTO_HIDE_THRESHOLD || 3);
   }
@@ -150,6 +152,11 @@ export class UploadsService {
         uploader: { select: { id: true, name: true, role: true } },
       },
     });
+
+    // Non-blocking P0 AI extraction for past/test questions (no-op when AI_ENABLED=false)
+    if (upload.type === UploadType.PAST_QUESTION || upload.type === UploadType.TEST_QUESTION) {
+      this.aiService.enqueuePaperExtraction(upload.id);
+    }
 
     return {
       message: 'Upload published immediately and is now live for all students.',

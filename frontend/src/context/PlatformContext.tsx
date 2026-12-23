@@ -11,6 +11,7 @@ import {
   Role,
   School,
   Semester,
+  UploadAiArtifact,
   UploadItem,
   UploadStatus,
   UploadType,
@@ -238,6 +239,9 @@ interface PlatformContextValue {
     creditUnits: number;
   }) => Promise<{ success: boolean; message: string }>;
   deleteCourse: (courseId: string) => Promise<{ success: boolean; message: string }>;
+  fetchUploadAiArtifact: (
+    uploadId: string,
+  ) => Promise<{ available: boolean; artifact: UploadAiArtifact | null }>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | undefined>(undefined);
@@ -1153,6 +1157,19 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     return { success: true, message: 'Course deleted from database.' };
   };
 
+  const fetchUploadAiArtifact = useCallback(
+    async (uploadId: string): Promise<{ available: boolean; artifact: UploadAiArtifact | null }> => {
+      try {
+        const res = await apiFetch(`/ai/uploads/${uploadId}/artifact`);
+        if (!res.ok) return { available: false, artifact: null };
+        return await res.json();
+      } catch {
+        return { available: false, artifact: null };
+      }
+    },
+    [apiFetch],
+  );
+
   return (
     <PlatformContext.Provider
       value={{
@@ -1203,6 +1220,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         createDepartment,
         createCourse,
         deleteCourse,
+        fetchUploadAiArtifact,
       }}
     >
       {children}

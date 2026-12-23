@@ -11,6 +11,7 @@ import { AcademicModule } from './academic/academic.module';
 import { ClassRepModule } from './class-rep/class-rep.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { AdminModule } from './admin/admin.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { AdminModule } from './admin/admin.module';
     ClassRepModule,
     UploadsModule,
     AdminModule,
+    AiModule,
   ],
   providers: [
     {
