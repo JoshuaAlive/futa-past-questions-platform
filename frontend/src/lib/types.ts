@@ -165,3 +165,14 @@ export interface CourseTopicSummary {
   modelUsed?: string | null;
   updatedAt: string;
 }
+
+export interface QuestionExplanation {
+  id: string;
+  uploadId: string;
+  questionNumber: string;
+  status: 'READY' | 'FLAGGED' | 'REGENERATING' | 'FAILED';
+  explanationMarkdown: string;
+  flagCount: number;
+  modelUsed?: string | null;
+  updatedAt: string;
+}

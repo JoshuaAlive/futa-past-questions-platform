@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Download, ExternalLink, Eye, FileText, Flag, Sparkles, X } from 'lucide-react';
-import { UploadAiArtifact, UploadItem } from '../lib/types';
+import {
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Flag,
+  Loader2,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { QuestionExplanation, UploadAiArtifact, UploadItem } from '../lib/types';
 import { formatBytes } from '../lib/hash';
 import { usePlatform } from '../context/PlatformContext';
 
@@ -14,13 +23,23 @@ interface PreviewModalProps {
 }
 
 export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewModalProps) {
-  const { fetchUploadAiArtifact } = usePlatform();
+  const { fetchUploadAiArtifact, explainAiQuestion, flagAiExplanation } = usePlatform();
   const [aiArtifact, setAiArtifact] = useState<UploadAiArtifact | null>(null);
   const [activeTab, setActiveTab] = useState<'DOCUMENT' | 'AI_SUMMARY'>('DOCUMENT');
+  const [explanations, setExplanations] = useState<
+    Record<string, { data: QuestionExplanation; cached: boolean }>
+  >({});
+  const [loadingExplain, setLoadingExplain] = useState<Record<string, boolean>>({});
+  const [explainErrors, setExplainErrors] = useState<Record<string, string>>({});
+  const [flagMessages, setFlagMessages] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setActiveTab('DOCUMENT');
     setAiArtifact(null);
+    setExplanations({});
+    setLoadingExplain({});
+    setExplainErrors({});
+    setFlagMessages({});
     if (!upload) return;
 
     let cancelled = false;
@@ -42,6 +61,50 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
   const isImage = upload.mimeType.startsWith('image/');
   const topics = Array.isArray(aiArtifact?.topics) ? aiArtifact.topics : [];
   const questions = Array.isArray(aiArtifact?.parsedQuestions) ? aiArtifact.parsedQuestions : [];
+
+  const handleExplainQuestion = async (questionNumber: string) => {
+    if (loadingExplain[questionNumber]) return;
+    setLoadingExplain((prev) => ({ ...prev, [questionNumber]: true }));
+    setExplainErrors((prev) => ({ ...prev, [questionNumber]: '' }));
+
+    const res = await explainAiQuestion(upload.id, questionNumber);
+    setLoadingExplain((prev) => ({ ...prev, [questionNumber]: false }));
+
+    if (!res.success || !res.explanation) {
+      setExplainErrors((prev) => ({
+        ...prev,
+        [questionNumber]: res.message || 'Unable to generate explanation.',
+      }));
+      return;
+    }
+
+    setExplanations((prev) => ({
+      ...prev,
+      [questionNumber]: { data: res.explanation!, cached: Boolean(res.cached) },
+    }));
+  };
+
+  const handleFlagExplanation = async (questionNumber: string, explanationId: string) => {
+    const res = await flagAiExplanation(explanationId);
+    setFlagMessages((prev) => ({ ...prev, [questionNumber]: res.message }));
+    if (res.success && res.status) {
+      setExplanations((prev) => {
+        const entry = prev[questionNumber];
+        if (!entry) return prev;
+        return {
+          ...prev,
+          [questionNumber]: {
+            ...entry,
+            data: {
+              ...entry.data,
+              status: res.status as QuestionExplanation['status'],
+              flagCount: res.flagCount ?? entry.data.flagCount,
+            },
+          },
+        };
+      });
+    }
+  };
 
   return (
     <div
@@ -175,6 +238,65 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
                       <p className="mt-2.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
                         {q.text}
                       </p>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
+                        {!explanations[q.number] ? (
+                          <button
+                            type="button"
+                            disabled={Boolean(loadingExplain[q.number])}
+                            onClick={() => handleExplainQuestion(q.number)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-futa-50 px-3 py-1.5 text-xs font-semibold text-futa-800 ring-1 ring-futa-200 transition hover:bg-futa-100 disabled:opacity-60"
+                          >
+                            {loadingExplain[q.number] ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            {loadingExplain[q.number]
+                              ? 'Generating solution...'
+                              : 'Explain Question'}
+                          </button>
+                        ) : (
+                          <div className="w-full space-y-2 rounded-xl border border-futa-100 bg-futa-50/50 p-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-futa-800">
+                                <Sparkles className="h-3 w-3" />
+                                Step-by-Step Solution
+                                {explanations[q.number].cached && (
+                                  <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold normal-case text-emerald-800">
+                                    Cached
+                                  </span>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleFlagExplanation(q.number, explanations[q.number].data.id)
+                                }
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
+                              >
+                                <Flag className="h-3 w-3" />
+                                {explanations[q.number].data.status === 'FLAGGED'
+                                  ? 'Flagged for review'
+                                  : 'Flag incorrect'}
+                              </button>
+                            </div>
+                            <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800">
+                              {explanations[q.number].data.explanationMarkdown}
+                            </div>
+                            {flagMessages[q.number] && (
+                              <p className="text-[11px] font-medium text-amber-800">
+                                {flagMessages[q.number]}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {explainErrors[q.number] && (
+                          <p className="text-[11px] font-medium text-rose-700">
+                            {explainErrors[q.number]}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -7,6 +7,7 @@ import {
   CourseTopicSummary,
   Department,
   DownloadLogItem,
+  QuestionExplanation,
   ReportItem,
   ReportReason,
   Role,
@@ -246,6 +247,18 @@ interface PlatformContextValue {
   fetchCourseRepeatedTopics: (
     courseId: string,
   ) => Promise<{ available: boolean; summary: CourseTopicSummary | null }>;
+  explainAiQuestion: (
+    uploadId: string,
+    questionNumber: string,
+  ) => Promise<{
+    success: boolean;
+    cached?: boolean;
+    explanation?: QuestionExplanation;
+    message?: string;
+  }>;
+  flagAiExplanation: (
+    explanationId: string,
+  ) => Promise<{ success: boolean; message: string; flagCount?: number; status?: string }>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | undefined>(undefined);
@@ -1189,6 +1202,68 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     [apiFetch],
   );
 
+  const explainAiQuestion = useCallback(
+    async (
+      uploadId: string,
+      questionNumber: string,
+    ): Promise<{
+      success: boolean;
+      cached?: boolean;
+      explanation?: QuestionExplanation;
+      message?: string;
+    }> => {
+      try {
+        const res = await apiFetch(
+          `/ai/uploads/${uploadId}/questions/${encodeURIComponent(questionNumber)}/explain`,
+          { method: 'POST' },
+        );
+        if (!res.ok) {
+          return {
+            success: false,
+            message: await extractErrorMessage(res, 'Could not load AI explanation.'),
+          };
+        }
+        const data = await res.json();
+        return {
+          success: true,
+          cached: Boolean(data.cached),
+          explanation: data.explanation,
+        };
+      } catch {
+        return { success: false, message: 'Network error while requesting explanation.' };
+      }
+    },
+    [apiFetch],
+  );
+
+  const flagAiExplanation = useCallback(
+    async (
+      explanationId: string,
+    ): Promise<{ success: boolean; message: string; flagCount?: number; status?: string }> => {
+      try {
+        const res = await apiFetch(`/ai/explanations/${explanationId}/flag`, {
+          method: 'POST',
+        });
+        if (!res.ok) {
+          return {
+            success: false,
+            message: await extractErrorMessage(res, 'Could not flag explanation.'),
+          };
+        }
+        const data = await res.json();
+        return {
+          success: true,
+          message: data.message,
+          flagCount: data.explanation?.flagCount,
+          status: data.explanation?.status,
+        };
+      } catch {
+        return { success: false, message: 'Network error while flagging explanation.' };
+      }
+    },
+    [apiFetch],
+  );
+
   return (
     <PlatformContext.Provider
       value={{
@@ -1241,6 +1316,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         deleteCourse,
         fetchUploadAiArtifact,
         fetchCourseRepeatedTopics,
+        explainAiQuestion,
+        flagAiExplanation,
       }}
     >
       {children}
