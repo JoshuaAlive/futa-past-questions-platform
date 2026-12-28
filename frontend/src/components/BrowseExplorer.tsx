@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Filter,
   FolderOpen,
+  Loader2,
   RotateCcw,
   Search,
   Sparkles,
@@ -21,9 +22,10 @@ interface BrowseExplorerProps {
 }
 
 export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
-  const { schools, departments, courses, bookmarks, toggleBookmark } = usePlatform();
+  const { schools, departments, courses, bookmarks, toggleBookmark, fetchCourses } = usePlatform();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('ALL');
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>('ALL');
   const [selectedLevel, setSelectedLevel] = useState<number | 'ALL'>('ALL');
@@ -32,54 +34,64 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
   const [page, setPage] = useState(1);
   const pageSize = 9;
 
+  const [paginatedCourses, setPaginatedCourses] = useState<Course[]>([]);
+  const [totalCourses, setTotalCourses] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [isLoading, setIsLoading] = useState(false);
+
   const availableDepartments = useMemo(() => {
     if (selectedSchoolId === 'ALL') return departments;
     return departments.filter((d) => d.schoolId === selectedSchoolId);
   }, [departments, selectedSchoolId]);
 
-  const filteredCourses = useMemo(() => {
-    return courses.filter((course) => {
-      const dept = departments.find((d) => d.id === course.departmentId);
+  // Debounce search input so we don't fire a request on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-      if (selectedSchoolId !== 'ALL' && dept?.schoolId !== selectedSchoolId) {
-        return false;
-      }
-      if (selectedDepartmentId !== 'ALL' && course.departmentId !== selectedDepartmentId) {
-        return false;
-      }
-      if (selectedLevel !== 'ALL' && course.level !== selectedLevel) {
-        return false;
-      }
-      if (selectedSemester !== 'ALL' && course.semester !== selectedSemester) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const matchCode = course.code.toLowerCase().includes(q);
-        const matchName = course.name.toLowerCase().includes(q);
-        if (!matchCode && !matchName) return false;
-      }
-      return true;
+  // Server-side filtered & paginated course fetch (scales to unlimited courses)
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+
+    fetchCourses({
+      schoolId: selectedSchoolId !== 'ALL' ? selectedSchoolId : undefined,
+      departmentId: selectedDepartmentId !== 'ALL' ? selectedDepartmentId : undefined,
+      level: selectedLevel !== 'ALL' ? selectedLevel : undefined,
+      semester: selectedSemester !== 'ALL' ? selectedSemester : undefined,
+      search: debouncedSearch || undefined,
+      page,
+      limit: pageSize,
+    }).then((res) => {
+      if (!active) return;
+      setPaginatedCourses(res.data || []);
+      setTotalCourses(res.meta?.total ?? 0);
+      setTotalPages(Math.max(1, res.meta?.totalPages ?? 1));
+      setIsLoading(false);
     });
+
+    return () => {
+      active = false;
+    };
   }, [
-    courses,
-    departments,
+    fetchCourses,
     selectedSchoolId,
     selectedDepartmentId,
     selectedLevel,
     selectedSemester,
-    searchQuery,
+    debouncedSearch,
+    page,
+    courses,
   ]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredCourses.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const paginatedCourses = filteredCourses.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize,
-  );
 
   const resetFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setSelectedSchoolId('ALL');
     setSelectedDepartmentId('ALL');
     setSelectedLevel('ALL');
@@ -235,7 +247,7 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold text-slate-600">
           Showing <span className="font-bold text-slate-900">{paginatedCourses.length}</span> of{' '}
-          <span className="font-bold text-slate-900">{filteredCourses.length}</span> courses
+          <span className="font-bold text-slate-900">{totalCourses}</span> courses
         </p>
         <div className="flex items-center gap-1.5">
           {LEVELS.map((lvl) => (
@@ -259,20 +271,39 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
       </div>
 
       {/* Course Cards Grid */}
-      {paginatedCourses.length === 0 ? (
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-12 text-slate-500">
+          <Loader2 className="h-7 w-7 animate-spin text-futa-700" />
+          <p className="mt-2 text-xs font-medium">Loading courses...</p>
+        </div>
+      ) : paginatedCourses.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <FolderOpen className="mx-auto h-12 w-12 text-slate-300" />
           <h3 className="mt-3 text-base font-bold text-slate-800">
-            {courses.length === 0
+            {totalCourses === 0 &&
+            selectedSchoolId === 'ALL' &&
+            selectedDepartmentId === 'ALL' &&
+            selectedLevel === 'ALL' &&
+            selectedSemester === 'ALL' &&
+            !debouncedSearch.trim()
               ? 'No Courses Added Yet'
               : 'No Matching Courses Found'}
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            {courses.length === 0
+            {totalCourses === 0 &&
+            selectedSchoolId === 'ALL' &&
+            selectedDepartmentId === 'ALL' &&
+            selectedLevel === 'ALL' &&
+            selectedSemester === 'ALL' &&
+            !debouncedSearch.trim()
               ? 'Courses will appear here automatically once seeded or added by the Platform Administrator.'
               : 'Try adjusting your school, department, level, or semester filters.'}
           </p>
-          {courses.length > 0 && (
+          {(selectedSchoolId !== 'ALL' ||
+            selectedDepartmentId !== 'ALL' ||
+            selectedLevel !== 'ALL' ||
+            selectedSemester !== 'ALL' ||
+            Boolean(debouncedSearch.trim())) && (
             <button
               type="button"
               onClick={resetFilters}

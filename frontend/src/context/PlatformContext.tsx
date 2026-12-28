@@ -150,6 +150,18 @@ interface PlatformContextValue {
 
   // Actions
   refreshAllData: () => Promise<void>;
+  fetchCourses: (params: {
+    schoolId?: string;
+    departmentId?: string;
+    level?: number;
+    semester?: Semester;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) => Promise<{
+    data: Course[];
+    meta: { total: number; page: number; limit: number; totalPages: number };
+  }>;
   fetchCourseDetail: (
     courseId: string,
     sessionFilter?: string,
@@ -392,7 +404,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
       // Load courses, bookmarks, recent downloads
       const [coursesRes, bookmarksRes, downloadsRes] = await Promise.all([
-        apiFetch('/academic/courses?limit=100'),
+        apiFetch('/academic/courses?limit=50'),
         apiFetch('/academic/bookmarks?limit=100'),
         apiFetch('/academic/recent-downloads?limit=20'),
       ]);
@@ -805,6 +817,47 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setAdminStats(null);
     }
   };
+
+  const fetchCourses = useCallback(
+    async (params: {
+      schoolId?: string;
+      departmentId?: string;
+      level?: number;
+      semester?: Semester;
+      search?: string;
+      page?: number;
+      limit?: number;
+    }) => {
+      const qs = new URLSearchParams();
+      if (params.schoolId) qs.set('schoolId', params.schoolId);
+      if (params.departmentId) qs.set('departmentId', params.departmentId);
+      if (params.level) qs.set('level', String(params.level));
+      if (params.semester) qs.set('semester', params.semester);
+      if (params.search?.trim()) qs.set('search', params.search.trim());
+      qs.set('page', String(params.page || 1));
+      qs.set('limit', String(params.limit || 9));
+
+      try {
+        const res = await apiFetch(`/academic/courses?${qs.toString()}`);
+        if (!res.ok) {
+          return {
+            data: [] as Course[],
+            meta: { total: 0, page: params.page || 1, limit: params.limit || 9, totalPages: 1 },
+          };
+        }
+        return (await res.json()) as {
+          data: Course[];
+          meta: { total: number; page: number; limit: number; totalPages: number };
+        };
+      } catch {
+        return {
+          data: [] as Course[],
+          meta: { total: 0, page: params.page || 1, limit: params.limit || 9, totalPages: 1 },
+        };
+      }
+    },
+    [apiFetch],
+  );
 
   const fetchCourseDetail = async (courseId: string, sessionFilter?: string) => {
     try {
@@ -1296,6 +1349,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         adminUsers,
         adminUploads,
         refreshAllData,
+        fetchCourses,
         fetchCourseDetail,
         toggleBookmark,
         recordPreview,

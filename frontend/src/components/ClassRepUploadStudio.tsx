@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { usePlatform } from '../context/PlatformContext';
 import { ACADEMIC_SESSIONS, LEVELS } from '../lib/futa-data';
-import { Semester, UploadItem, UploadType } from '../lib/types';
+import { Course, Semester, UploadItem, UploadType } from '../lib/types';
 import { computeFilesSha256, formatBytes } from '../lib/hash';
 
 interface ClassRepUploadStudioProps {
@@ -35,6 +35,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
     updateUploadMetadata,
     deleteUpload,
     createCourse,
+    fetchCourses,
   } = usePlatform();
 
   const [departmentId, setDepartmentId] = useState(
@@ -42,9 +43,24 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
   );
   const [level, setLevel] = useState<200 | 300 | 400 | 500>(currentUser?.level || 300);
 
-  const matchingCourses = useMemo(() => {
-    return courses.filter((c) => c.departmentId === departmentId && c.level === level);
-  }, [courses, departmentId, level]);
+  const [matchingCourses, setMatchingCourses] = useState<Course[]>([]);
+  const [courseRefreshKey, setCourseRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (!departmentId) {
+      setMatchingCourses([]);
+      return;
+    }
+    let active = true;
+    fetchCourses({ departmentId, level, limit: 100 }).then((res) => {
+      if (active) {
+        setMatchingCourses(res.data || []);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchCourses, departmentId, level, courses, courseRefreshKey]);
 
   const [courseId, setCourseId] = useState(matchingCourses[0]?.id || '');
   const [type, setType] = useState<UploadType>('PAST_QUESTION');
@@ -212,6 +228,7 @@ export function ClassRepUploadStudio({ onPreviewUpload }: ClassRepUploadStudioPr
       setSemester(newCourseSemester);
       setNewCourseCode('');
       setNewCourseName('');
+      setCourseRefreshKey((k) => k + 1);
     }
   };
 
