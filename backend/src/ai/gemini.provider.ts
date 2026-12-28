@@ -6,6 +6,8 @@ import {
   PaperExtractionInput,
   PaperExtractionResult,
   ParsedQuestion,
+  QuestionExplanationInput,
+  QuestionExplanationResult,
   RepeatedTopicItem,
 } from './ai.types';
 
@@ -30,10 +32,12 @@ export class GeminiProvider implements AiProviderAdapter {
   private readonly logger = new Logger(GeminiProvider.name);
   private readonly apiKey: string;
   private readonly fastModel: string;
+  private readonly reasoningModel: string;
 
   constructor() {
     this.apiKey = process.env.GEMINI_API_KEY?.trim() || '';
     this.fastModel = process.env.GEMINI_MODEL_FAST?.trim() || 'gemini-2.5-flash';
+    this.reasoningModel = process.env.GEMINI_MODEL_REASONING?.trim() || 'gemini-2.5-pro';
   }
 
   get isConfigured(): boolean {
@@ -247,6 +251,80 @@ export class GeminiProvider implements AiProviderAdapter {
       overview: String(parsed.overview || '').trim(),
       sessionsCovered,
       modelUsed: this.fastModel,
+      inputTokens: data.usageMetadata?.promptTokenCount || 0,
+      outputTokens: data.usageMetadata?.candidatesTokenCount || 0,
+    };
+  }
+
+  async explainQuestion(input: QuestionExplanationInput): Promise<QuestionExplanationResult> {
+    if (!this.apiKey) {
+      throw new Error('GEMINI_API_KEY is not configured.');
+    }
+
+    const model = input.useReasoningModel ? this.reasoningModel : this.fastModel;
+    const topicsLine = input.topics.length > 0 ? input.topics.join(', ') : 'General';
+
+    const prompt = [
+      `You are an expert university tutor for Federal University of Technology Akure (FUTA).`,
+      `Course: ${input.courseCode} — ${input.courseName}`,
+      `Session: ${input.session} | Semester: ${input.semester} | Topics: ${topicsLine}`,
+      ``,
+      `Question ${input.questionNumber}:`,
+      input.questionText,
+      ``,
+      `Write a clear, accurate, step-by-step worked solution in plain Markdown using these sections:`,
+      `### Key Concept`,
+      `Briefly name the principle, theorem, or formula needed.`,
+      ``,
+      `### Step-by-Step Solution`,
+      `Show every calculation, substitution, unit, or logical step clearly so a student can follow easily.`,
+      ``,
+      `### Final Answer`,
+      `State the concise final answer.`,
+      ``,
+      `### Study Tip`,
+      `One short tip to avoid a common exam mistake on this question.`,
+      ``,
+      `Rules:`,
+      `- Be mathematically rigorous and double-check arithmetic.`,
+      `- If the question references a missing diagram or illegible value, explicitly state what assumption is needed instead of guessing silently.`,
+    ].join('\n');
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+        },
+      }),
+    });
+
+    const data = (await response.json()) as GeminiApiResponse;
+    if (!response.ok || data.error) {
+      const msg = data.error?.message || `HTTP ${response.status}`;
+      this.logger.error(`Gemini explanation failed (${model}): ${msg}`);
+      throw new Error(`Gemini API error: ${msg}`);
+    }
+
+    const explanationMarkdown = (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+    if (!explanationMarkdown) {
+      throw new Error('Gemini returned an empty explanation.');
+    }
+
+    return {
+      explanationMarkdown,
+      modelUsed: model,
       inputTokens: data.usageMetadata?.promptTokenCount || 0,
       outputTokens: data.usageMetadata?.candidatesTokenCount || 0,
     };

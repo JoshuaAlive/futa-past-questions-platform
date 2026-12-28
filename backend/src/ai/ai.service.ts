@@ -1,5 +1,12 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { AiJobStatus, UploadStatus, UploadType } from '@prisma/client';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AiJobStatus, ExplanationStatus, UploadStatus, UploadType } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -25,6 +32,7 @@ export class AiService {
   private readonly summaryQueue: string[] = [];
   private readonly queuedSummaryCourseIds = new Set<string>();
   private isProcessingSummary = false;
+  private readonly inFlightExplanations = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,6 +52,10 @@ export class AiService {
 
   get dailyMaxRequests(): number {
     return Number(process.env.AI_DAILY_MAX_REQUESTS || 200);
+  }
+
+  get userDailyExplainLimit(): number {
+    return Number(process.env.AI_USER_DAILY_EXPLAIN_LIMIT || 10);
   }
 
   private getTodayKey(suffix: 'requests' | 'tokens'): string {
@@ -636,5 +648,284 @@ export class AiService {
       await this.redis.del(`ai:course-summary:${courseId}`);
       this.logger.error(`P1 course summary failed for ${course.code}: ${message}`);
     }
+  }
+
+  // =========================================================================
+  // P2 — On-Demand Step-by-Step Solutions (Shared Cache + Single-Flight)
+  // =========================================================================
+
+  async explainQuestion(uploadId: string, rawQuestionNumber: string, userId: string) {
+    const questionNumber = rawQuestionNumber.trim().replace(/^Q/i, '');
+    if (!questionNumber) {
+      throw new NotFoundException('Invalid question number.');
+    }
+
+    const cacheKey = `ai:explain:${uploadId}:${questionNumber.toLowerCase()}`;
+
+    // 1. Check Redis cache first (instant, $0, does NOT count against user limit)
+    const cached = await this.redis.get(cacheKey);
+    if (cached) {
+      return {
+        cached: true,
+        explanation: JSON.parse(cached),
+      };
+    }
+
+    // 2. Check PostgreSQL persistent cache (instant, $0, does NOT count against user limit)
+    const existing = await this.prisma.questionExplanation.findUnique({
+      where: {
+        uploadId_questionNumber: { uploadId, questionNumber },
+      },
+      select: {
+        id: true,
+        uploadId: true,
+        questionNumber: true,
+        status: true,
+        explanationMarkdown: true,
+        flagCount: true,
+        modelUsed: true,
+        updatedAt: true,
+      },
+    });
+
+    if (
+      existing &&
+      (existing.status === ExplanationStatus.READY || existing.status === ExplanationStatus.FLAGGED)
+    ) {
+      await this.redis.set(cacheKey, JSON.stringify(existing), 86400);
+      return {
+        cached: true,
+        explanation: existing,
+      };
+    }
+
+    if (!this.isEnabled) {
+      throw new ServiceUnavailableException(
+        'AI explanations are currently disabled. Please check back later.',
+      );
+    }
+
+    // 3. Enforce per-user daily limit on cache MISSES only
+    const day = new Date().toISOString().slice(0, 10);
+    const userLimitKey = `ai:user:explain:${userId}:${day}`;
+    const userMisses = Number((await this.redis.get(userLimitKey)) || 0);
+    if (userMisses >= this.userDailyExplainLimit) {
+      throw new HttpException(
+        `Daily limit reached (${this.userDailyExplainLimit} new AI explanations/day). Previously generated explanations remain free to view.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    // 4. Enforce global daily request cap
+    const reqKey = this.getTodayKey('requests');
+    const usedToday = Number((await this.redis.get(reqKey)) || 0);
+    if (usedToday >= this.dailyMaxRequests) {
+      throw new HttpException(
+        'Daily AI explanation capacity reached. Please try again tomorrow.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    // 5. Single-flight deduplication if many students click the same question at once
+    const lockKey = `${uploadId}:${questionNumber.toLowerCase()}`;
+    const existingFlight = this.inFlightExplanations.get(lockKey);
+    if (existingFlight) {
+      const shared = await existingFlight;
+      return {
+        cached: true,
+        explanation: shared,
+      };
+    }
+
+    const flightPromise = this.generateAndCacheExplanation(
+      uploadId,
+      questionNumber,
+      false,
+      userLimitKey,
+      userMisses,
+    );
+    this.inFlightExplanations.set(lockKey, flightPromise);
+
+    try {
+      const explanation = await flightPromise;
+      return {
+        cached: false,
+        explanation,
+      };
+    } finally {
+      this.inFlightExplanations.delete(lockKey);
+    }
+  }
+
+  async flagExplanation(explanationId: string) {
+    const existing = await this.prisma.questionExplanation.findUnique({
+      where: { id: explanationId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Explanation not found.');
+    }
+
+    const nextCount = existing.flagCount + 1;
+    const nextStatus = nextCount >= 2 ? ExplanationStatus.FLAGGED : existing.status;
+
+    const updated = await this.prisma.questionExplanation.update({
+      where: { id: explanationId },
+      data: {
+        flagCount: nextCount,
+        status: nextStatus,
+      },
+      select: {
+        id: true,
+        uploadId: true,
+        questionNumber: true,
+        status: true,
+        flagCount: true,
+      },
+    });
+
+    await this.redis.del(
+      `ai:explain:${existing.uploadId}:${existing.questionNumber.toLowerCase()}`,
+    );
+
+    return {
+      message:
+        nextStatus === ExplanationStatus.FLAGGED
+          ? 'Thanks! This solution has been flagged for admin review.'
+          : 'Thanks for the feedback. We recorded your report.',
+      explanation: updated,
+    };
+  }
+
+  async adminRegenerateExplanation(explanationId: string) {
+    if (!this.isEnabled) {
+      throw new ServiceUnavailableException(
+        'AI is currently disabled. Set AI_ENABLED=true and GEMINI_API_KEY on the backend.',
+      );
+    }
+
+    const existing = await this.prisma.questionExplanation.findUnique({
+      where: { id: explanationId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Explanation not found.');
+    }
+
+    const explanation = await this.generateAndCacheExplanation(
+      existing.uploadId,
+      existing.questionNumber,
+      true,
+    );
+
+    return {
+      message: 'Explanation regenerated with reasoning model.',
+      explanation,
+    };
+  }
+
+  private async generateAndCacheExplanation(
+    uploadId: string,
+    questionNumber: string,
+    useReasoningModel: boolean,
+    userLimitKey?: string,
+    prevUserMisses?: number,
+  ) {
+    const upload = await this.prisma.upload.findUnique({
+      where: { id: uploadId },
+      include: {
+        course: true,
+        aiArtifact: true,
+      },
+    });
+
+    if (!upload || upload.status === UploadStatus.REMOVED) {
+      throw new NotFoundException('Upload not found.');
+    }
+
+    const parsedQuestions = Array.isArray(upload.aiArtifact?.parsedQuestions)
+      ? (upload.aiArtifact?.parsedQuestions as unknown as ParsedQuestion[])
+      : [];
+
+    const matchedQuestion = parsedQuestions.find(
+      (q) => q.number.trim().toLowerCase() === questionNumber.toLowerCase(),
+    );
+
+    if (!matchedQuestion) {
+      throw new NotFoundException(
+        `Question "${questionNumber}" was not found in this paper's extracted questions.`,
+      );
+    }
+
+    const result = await this.gemini.explainQuestion({
+      courseCode: upload.course.code,
+      courseName: upload.course.name,
+      session: upload.session,
+      semester: upload.semester,
+      questionNumber: matchedQuestion.number,
+      questionText: matchedQuestion.text,
+      topics: matchedQuestion.topics || [],
+      useReasoningModel,
+    });
+
+    const saved = await this.prisma.questionExplanation.upsert({
+      where: {
+        uploadId_questionNumber: {
+          uploadId,
+          questionNumber: matchedQuestion.number,
+        },
+      },
+      update: {
+        status: ExplanationStatus.READY,
+        explanationMarkdown: result.explanationMarkdown,
+        flagCount: 0,
+        modelUsed: result.modelUsed,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+      },
+      create: {
+        uploadId,
+        questionNumber: matchedQuestion.number,
+        status: ExplanationStatus.READY,
+        explanationMarkdown: result.explanationMarkdown,
+        modelUsed: result.modelUsed,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+      },
+      select: {
+        id: true,
+        uploadId: true,
+        questionNumber: true,
+        status: true,
+        explanationMarkdown: true,
+        flagCount: true,
+        modelUsed: true,
+        updatedAt: true,
+      },
+    });
+
+    const cacheKey = `ai:explain:${uploadId}:${matchedQuestion.number.toLowerCase()}`;
+    await this.redis.set(cacheKey, JSON.stringify(saved), 86400);
+
+    // Track global + per-user usage counters
+    const reqKey = this.getTodayKey('requests');
+    const usedToday = Number((await this.redis.get(reqKey)) || 0);
+    await this.redis.set(reqKey, String(usedToday + 1), 86400);
+
+    const tokenKey = this.getTodayKey('tokens');
+    const prevTokens = Number((await this.redis.get(tokenKey)) || 0);
+    await this.redis.set(
+      tokenKey,
+      String(prevTokens + result.inputTokens + result.outputTokens),
+      86400,
+    );
+
+    if (userLimitKey && prevUserMisses !== undefined) {
+      await this.redis.set(userLimitKey, String(prevUserMisses + 1), 86400);
+    }
+
+    this.logger.log(
+      `P2 explanation saved for ${upload.course.code} Q${matchedQuestion.number} (${result.modelUsed}).`,
+    );
+
+    return saved;
   }
 }

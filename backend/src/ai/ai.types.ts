@@ -52,8 +52,27 @@ export interface CourseSummaryResult {
   outputTokens: number;
 }
 
+export interface QuestionExplanationInput {
+  courseCode: string;
+  courseName: string;
+  session: string;
+  semester: string;
+  questionNumber: string;
+  questionText: string;
+  topics: string[];
+  useReasoningModel?: boolean;
+}
+
+export interface QuestionExplanationResult {
+  explanationMarkdown: string;
+  modelUsed: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export interface AiProviderAdapter {
   readonly isConfigured: boolean;
   extractPaperContent(input: PaperExtractionInput): Promise<PaperExtractionResult>;
   summarizeRepeatedTopics(input: CourseSummaryInput): Promise<CourseSummaryResult>;
+  explainQuestion(input: QuestionExplanationInput): Promise<QuestionExplanationResult>;
 }
