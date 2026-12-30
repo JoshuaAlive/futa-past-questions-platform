@@ -36,7 +36,7 @@ export class GeminiProvider implements AiProviderAdapter {
 
   constructor() {
     this.apiKey = process.env.GEMINI_API_KEY?.trim() || '';
-    this.fastModel = process.env.GEMINI_MODEL_FAST?.trim() || 'gemini-2.5-flash';
+    this.fastModel = process.env.GEMINI_MODEL_FAST?.trim() || 'gemini-3.5-flash-lite';
     this.reasoningModel = process.env.GEMINI_MODEL_REASONING?.trim() || 'gemini-2.5-pro';
   }
 
