@@ -141,8 +141,10 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by course code or course title..."
-              className="w-full rounded-2xl border-0 bg-white py-3.5 pl-12 pr-24 text-sm font-medium text-slate-900 shadow-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-futa-400"
+              placeholder="Search course code or title..."
+              className={`w-full rounded-2xl border-0 bg-white py-3.5 pl-11 text-sm font-medium text-slate-900 shadow-lg placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-futa-400 ${
+                searchQuery ? 'pr-20' : 'pr-4'
+              }`}
             />
             {searchQuery && (
               <button

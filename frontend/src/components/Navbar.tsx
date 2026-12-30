@@ -42,7 +42,7 @@ export function Navbar({ activeSection, onSelectSection }: NavbarProps) {
             <div>
               <div className="flex items-center gap-1.5">
                 <span className="text-base font-extrabold tracking-tight text-slate-900">
-                  FUTA DigitalPQ
+                  FUTA StudyHub
                 </span>
                 <span className="hidden rounded-md bg-futa-100 px-1.5 py-0.5 text-[10px] font-bold text-futa-800 sm:inline">
                   {isAdmin ? 'ADMIN PORTAL' : '200L–500L'}

@@ -334,10 +334,10 @@ export function AuthView() {
         </div>
         <div>
           <h1 className="text-xl font-extrabold tracking-tight text-white drop-shadow-sm">
-            FUTA Digital Past Questions
+            FUTA StudyHub
           </h1>
           <p className="text-xs text-white/80">
-            Federal University of Technology Akure • Academic Repository
+            Federal University of Technology Akure • Smart Study Platform
           </p>
         </div>
       </div>
