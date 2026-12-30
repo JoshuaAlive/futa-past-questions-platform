@@ -102,8 +102,24 @@ export function BrowseExplorer({ onSelectCourse }: BrowseExplorerProps) {
   return (
     <div className="space-y-6">
       {/* Hero Search Banner */}
-      <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-futa-950 via-futa-900 to-indigo-950 p-6 text-white shadow-lg sm:p-8">
-        <div className="max-w-3xl">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-futa-950 via-futa-900 to-indigo-950 p-6 text-white shadow-lg sm:p-8">
+        {/* Subtle Academic Geometric Watermark */}
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-12 h-72 w-72 opacity-15 sm:h-80 sm:w-80"
+          viewBox="0 0 320 320"
+          fill="none"
+        >
+          <circle cx="160" cy="160" r="140" stroke="#c4b5fd" strokeWidth="1.5" strokeDasharray="6 6" />
+          <circle cx="160" cy="160" r="100" stroke="#93c5fd" strokeWidth="1.5" />
+          <circle cx="160" cy="160" r="58" stroke="#e9d5ff" strokeWidth="1.5" />
+          <path d="M20 160H300M160 20V300" stroke="#c4b5fd" strokeWidth="1" strokeOpacity="0.6" />
+          <circle cx="160" cy="60" r="5" fill="#93c5fd" />
+          <circle cx="260" cy="160" r="5" fill="#c4b5fd" />
+          <circle cx="102" cy="242" r="4" fill="#6ee7b7" />
+        </svg>
+
+        <div className="relative z-10 max-w-3xl">
           <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-futa-200 backdrop-blur-sm">
             <Sparkles className="h-3.5 w-3.5 text-amber-300" />
             <span>Federal University of Technology Akure • 200L to 500L</span>
