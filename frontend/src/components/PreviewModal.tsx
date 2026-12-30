@@ -22,6 +22,126 @@ interface PreviewModalProps {
   onReport: (upload: UploadItem) => void;
 }
 
+/**
+ * Normalizes common LaTeX tokens into clean Unicode math symbols so even
+ * previously cached solutions remain crisp and readable without KaTeX.
+ */
+function cleanMathText(text: string): string {
+  return text
+    .replace(/\$\$/g, '')
+    .replace(/\$/g, '')
+    .replace(/\\tilde\{([^}]+)\}/g, '$1')
+    .replace(/\\bar\{([^}]+)\}/g, '$1')
+    .replace(/\\hat\{([^}]+)\}/g, '$1')
+    .replace(/\\text\{([^}]+)\}/g, '$1')
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1) / ($2)')
+    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+    .replace(/\\times/g, '×')
+    .replace(/\\div/g, '÷')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\pm/g, '±')
+    .replace(/\\le/g, '≤')
+    .replace(/\\ge/g, '≥')
+    .replace(/\\neq/g, '≠')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\to/g, '→')
+    .replace(/\\_/g, '_')
+    .replace(/\\([{}])/g, '$1')
+    .replace(/_\{([^}]+)\}/g, '$1')
+    .replace(/\^\{([^}]+)\}/g, '^$1');
+}
+
+function renderInlineFormatting(raw: string): React.ReactNode {
+  const cleaned = cleanMathText(raw);
+  const parts = cleaned.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-bold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="font-semibold not-italic text-futa-900">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code key={idx} className="rounded bg-white px-1 py-0.5 font-mono text-[11px] text-futa-800">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function SolutionMarkdown({ content }: { content: string }) {
+  const lines = content.split(/\r?\n/);
+  const elements: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: string) => {
+    if (listItems.length === 0) return;
+    elements.push(
+      <ul key={`${keyPrefix}-list`} className="ml-4 list-disc space-y-1 text-xs text-slate-800">
+        {listItems.map((item, idx) => (
+          <li key={idx} className="leading-relaxed">
+            {renderInlineFormatting(item)}
+          </li>
+        ))}
+      </ul>,
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`empty-${idx}`);
+      return;
+    }
+    if (/^---+$/.test(line)) {
+      flushList(`hr-${idx}`);
+      elements.push(<hr key={`hr-${idx}`} className="my-2 border-futa-100" />);
+      return;
+    }
+    if (/^#{1,4}\s+/.test(line)) {
+      flushList(`h-${idx}`);
+      const heading = line.replace(/^#{1,4}\s+/, '');
+      elements.push(
+        <h5
+          key={`h-${idx}`}
+          className="pt-1.5 text-xs font-extrabold uppercase tracking-wide text-futa-900"
+        >
+          {cleanMathText(heading)}
+        </h5>,
+      );
+      return;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      listItems.push(line.replace(/^[-*]\s+/, ''));
+      return;
+    }
+
+    flushList(`p-${idx}`);
+    elements.push(
+      <p key={`p-${idx}`} className="text-xs leading-relaxed text-slate-800">
+        {renderInlineFormatting(line)}
+      </p>,
+    );
+  });
+
+  flushList('end');
+  return <div className="space-y-1.5">{elements}</div>;
+}
+
 export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewModalProps) {
   const { fetchUploadAiArtifact, explainAiQuestion, flagAiExplanation } = usePlatform();
   const [aiArtifact, setAiArtifact] = useState<UploadAiArtifact | null>(null);
@@ -281,8 +401,10 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
                                   : 'Flag incorrect'}
                               </button>
                             </div>
-                            <div className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800">
-                              {explanations[q.number].data.explanationMarkdown}
+                            <div className="rounded-lg bg-white/80 p-3 ring-1 ring-futa-100">
+                              <SolutionMarkdown
+                                content={explanations[q.number].data.explanationMarkdown}
+                              />
                             </div>
                             {flagMessages[q.number] && (
                               <p className="text-[11px] font-medium text-amber-800">
