@@ -76,7 +76,6 @@ export class AcademicService {
         departmentId: query.departmentId,
         ...(query.level ? { level: query.level } : {}),
         ...(query.semester ? { semester: query.semester } : {}),
-        departmentOfferings: { none: {} },
       };
       andConditions.push({
         OR: [{ departmentOfferings: { some: offeringFilter } }, directFilter],
@@ -446,9 +445,44 @@ export class AcademicService {
   }
 
   async createCourse(dto: CreateCourseDto) {
-    const normalizedCode = dto.code.trim().toUpperCase();
-    const existing = await this.prisma.course.findUnique({ where: { code: normalizedCode } });
-    if (existing) throw new ConflictException(`Course ${normalizedCode} already exists.`);
+    const normalizedCode = dto.code.trim().toUpperCase().replace(/\s+/g, ' ');
+    const existing = await this.prisma.course.findUnique({
+      where: { code: normalizedCode },
+      include: { department: { include: { school: true } } },
+    });
+
+    if (existing) {
+      // If the course already exists under another department, link it as a shared DepartmentCourse offering
+      const existingOffering = await this.prisma.departmentCourse.findUnique({
+        where: {
+          departmentId_courseId_semester: {
+            departmentId: dto.departmentId,
+            courseId: existing.id,
+            semester: dto.semester,
+          },
+        },
+      });
+
+      if (existingOffering) {
+        throw new ConflictException(
+          `Course ${normalizedCode} already exists in this department for ${dto.semester === 'FIRST' ? 'First' : 'Second'} Semester.`,
+        );
+      }
+
+      await this.prisma.departmentCourse.create({
+        data: {
+          departmentId: dto.departmentId,
+          courseId: existing.id,
+          courseTitle: dto.name.trim(),
+          level: dto.level,
+          semester: dto.semester,
+          creditUnits: dto.creditUnits,
+        },
+      });
+
+      await this.redis.invalidatePrefix('academic:');
+      return existing;
+    }
 
     const course = await this.prisma.course.create({
       data: {
