@@ -20,6 +20,119 @@ import { LEVELS } from '../lib/futa-data';
 
 type AuthScreenMode = 'LOGIN' | 'REGISTER' | 'VERIFY_OTP' | 'FORGOT_PASSWORD' | 'RESET_PASSWORD';
 
+interface AuthBackgroundSlide {
+  id: string;
+  label: string;
+  gradientClass: string;
+  accentOverlay: React.ReactNode;
+}
+
+const AUTH_BG_SLIDES: AuthBackgroundSlide[] = [
+  {
+    id: 'circuit',
+    label: 'Technology & Engineering',
+    gradientClass: 'bg-gradient-to-br from-[#020617] via-[#0a1445] to-[#1e1b4b]',
+    accentOverlay: (
+      <svg
+        className="h-full w-full opacity-45"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+      >
+        <path
+          d="M-40 260H320L420 180H620M-40 290H340L440 210H680M-40 320H300L400 240H560M-40 520H280L380 440H620M-40 550H260L360 470H520"
+          stroke="#38bdf8"
+          strokeWidth="2"
+        />
+        <path
+          d="M1480 220H1120L1020 300H840M1480 260H1100L1000 340H860M1480 540H1080L980 460H820M1480 590H1140L1040 510H900M1480 680H1180L1060 580H940"
+          stroke="#60a5fa"
+          strokeWidth="2"
+        />
+        <circle cx="620" cy="180" r="6" fill="#38bdf8" />
+        <circle cx="680" cy="210" r="5" fill="#7dd3fc" />
+        <circle cx="840" cy="300" r="6" fill="#60a5fa" />
+        <circle cx="820" cy="460" r="7" fill="#38bdf8" />
+        <circle cx="940" cy="580" r="5" fill="#a78bfa" />
+        <circle cx="520" cy="470" r="6" fill="#818cf8" />
+        <circle cx="260" cy="180" r="140" fill="#1d4ed8" fillOpacity="0.18" />
+        <circle cx="1180" cy="640" r="180" fill="#4f46e5" fillOpacity="0.2" />
+      </svg>
+    ),
+  },
+  {
+    id: 'science',
+    label: 'Science & Innovation',
+    gradientClass: 'bg-gradient-to-br from-[#0f172a] via-[#1e3a8a] to-[#312e81]',
+    accentOverlay: (
+      <svg
+        className="h-full w-full opacity-35"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+      >
+        <circle cx="260" cy="360" r="220" stroke="#93c5fd" strokeWidth="1.5" strokeDasharray="6 6" />
+        <circle cx="260" cy="360" r="150" stroke="#bae6fd" strokeWidth="1" />
+        <circle cx="260" cy="360" r="80" stroke="#e0f2fe" strokeWidth="1" />
+        <circle cx="1180" cy="460" r="260" stroke="#c4b5fd" strokeWidth="1.5" />
+        <circle cx="1180" cy="460" r="180" stroke="#93c5fd" strokeWidth="1" strokeDasharray="8 6" />
+        <circle cx="1180" cy="460" r="95" fill="#60a5fa" fillOpacity="0.14" />
+        <circle cx="480" cy="210" r="16" fill="#7dd3fc" fillOpacity="0.4" />
+        <circle cx="980" cy="680" r="22" fill="#a78bfa" fillOpacity="0.35" />
+        <path d="M260 360L480 210M1180 460L980 680" stroke="#bae6fd" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+  {
+    id: 'academic',
+    label: 'Academic Excellence',
+    gradientClass: 'bg-gradient-to-br from-[#2e1065] via-[#4c1d95] to-[#1e1b4b]',
+    accentOverlay: (
+      <svg
+        className="h-full w-full opacity-30"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+      >
+        <defs>
+          <pattern id="auth-grid" width="60" height="60" patternUnits="userSpaceOnUse">
+            <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#c4b5fd" strokeWidth="0.7" />
+          </pattern>
+        </defs>
+        <rect width="1440" height="900" fill="url(#auth-grid)" />
+        <circle cx="240" cy="700" r="260" fill="#7c3aed" fillOpacity="0.35" />
+        <circle cx="1220" cy="200" r="280" fill="#2563eb" fillOpacity="0.28" />
+      </svg>
+    ),
+  },
+  {
+    id: 'emerald',
+    label: 'Study Smarter',
+    gradientClass: 'bg-gradient-to-br from-[#022c22] via-[#064e3b] to-[#1e1b4b]',
+    accentOverlay: (
+      <svg
+        className="h-full w-full opacity-30"
+        viewBox="0 0 1440 900"
+        preserveAspectRatio="xMidYMid slice"
+        fill="none"
+      >
+        <path
+          d="M-50 680C260 520 520 760 860 580C1140 430 1300 490 1500 320"
+          stroke="#34d399"
+          strokeWidth="2.5"
+        />
+        <path
+          d="M-50 740C280 580 560 820 900 630C1180 480 1320 540 1500 380"
+          stroke="#6ee7b7"
+          strokeWidth="1.5"
+        />
+        <circle cx="320" cy="220" r="190" fill="#10b981" fillOpacity="0.16" />
+        <circle cx="1160" cy="680" r="210" fill="#4f46e5" fillOpacity="0.25" />
+      </svg>
+    ),
+  },
+];
+
 export function AuthView() {
   const {
     schools,
@@ -51,10 +164,19 @@ export function AuthView() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [activeSlide, setActiveSlide] = useState(0);
   const [statusMessage, setStatusMessage] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  // Rotate auth background smoothly every 6 seconds
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setActiveSlide((prev) => (prev + 1) % AUTH_BG_SLIDES.length);
+    }, 6000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Sync default school & department once schools are loaded from backend
   useEffect(() => {
@@ -185,22 +307,42 @@ export function AuthView() {
   };
 
   return (
-    <div className="flex min-h-[85vh] flex-col items-center justify-center px-4 py-8">
-      <div className="mb-6 flex items-center gap-3">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-futa-900 text-white shadow-md">
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10">
+      {/* Rotating Full-Screen Background Slides */}
+      {AUTH_BG_SLIDES.map((slide, idx) => (
+        <div
+          key={slide.id}
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 transition-opacity duration-1000 ease-in-out ${
+            slide.gradientClass
+          } ${idx === activeSlide ? 'opacity-100' : 'opacity-0'}`}
+        >
+          {slide.accentOverlay}
+        </div>
+      ))}
+
+      {/* Subtle Dark Vignette for Crisp Card Contrast */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-slate-950/25 backdrop-blur-[1px]"
+      />
+
+      {/* Brand Header */}
+      <div className="relative z-10 mb-6 flex items-center gap-3 text-white">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-md">
           <GraduationCap className="h-6 w-6" />
         </div>
         <div>
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+          <h1 className="text-xl font-extrabold tracking-tight text-white drop-shadow-sm">
             FUTA Digital Past Questions
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-white/80">
             Federal University of Technology Akure • Academic Repository
           </p>
         </div>
       </div>
 
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-white/20 bg-white shadow-2xl">
         {/* Header Banner */}
         <div className="bg-gradient-to-r from-futa-950 via-futa-900 to-indigo-950 px-6 py-6 text-white">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-0.5 text-xs font-semibold text-futa-100">
@@ -623,6 +765,26 @@ export function AuthView() {
             </form>
           )}
         </div>
+      </div>
+
+      {/* Slide Indicator Dots & Footer */}
+      <div className="relative z-10 mt-6 flex flex-col items-center gap-2 text-center">
+        <div className="flex items-center gap-2">
+          {AUTH_BG_SLIDES.map((slide, idx) => (
+            <button
+              key={slide.id}
+              type="button"
+              onClick={() => setActiveSlide(idx)}
+              aria-label={`Show ${slide.label} background`}
+              className={`h-1.5 rounded-full transition-all duration-300 ${
+                idx === activeSlide ? 'w-6 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70'
+              }`}
+            />
+          ))}
+        </div>
+        <p className="text-[11px] text-white/75">
+          {new Date().getFullYear()} © FUTA StudyHub • Built for Students
+        </p>
       </div>
     </div>
   );
