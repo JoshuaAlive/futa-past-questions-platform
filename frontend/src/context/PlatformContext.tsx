@@ -271,6 +271,17 @@ interface PlatformContextValue {
   flagAiExplanation: (
     explanationId: string,
   ) => Promise<{ success: boolean; message: string; flagCount?: number; status?: string }>;
+  fetchAiStatus: () => Promise<{
+    enabled: boolean;
+    configured: boolean;
+    dailyRequestsUsed: number;
+    dailyMaxRequests: number;
+    dailyTokensUsed: number;
+    queuedJobs: number;
+  } | null>;
+  triggerAiBackfill: (
+    limit?: number,
+  ) => Promise<{ success: boolean; queuedCount: number; message: string }>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | undefined>(undefined);
@@ -1317,6 +1328,48 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     [apiFetch],
   );
 
+  const fetchAiStatus = useCallback(async () => {
+    try {
+      const res = await apiFetch('/ai/status');
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }, [apiFetch]);
+
+  const triggerAiBackfill = useCallback(
+    async (
+      limit = 10,
+    ): Promise<{ success: boolean; queuedCount: number; message: string }> => {
+      try {
+        const res = await apiFetch(`/ai/admin/backfill?limit=${limit}`, {
+          method: 'POST',
+        });
+        if (!res.ok) {
+          return {
+            success: false,
+            queuedCount: 0,
+            message: await extractErrorMessage(res, 'Failed to trigger AI backfill.'),
+          };
+        }
+        const data = await res.json();
+        return {
+          success: true,
+          queuedCount: Number(data.queuedCount || 0),
+          message: data.message || 'Backfill queued.',
+        };
+      } catch {
+        return {
+          success: false,
+          queuedCount: 0,
+          message: 'Network error while triggering AI backfill.',
+        };
+      }
+    },
+    [apiFetch],
+  );
+
   return (
     <PlatformContext.Provider
       value={{
@@ -1372,6 +1425,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         fetchCourseRepeatedTopics,
         explainAiQuestion,
         flagAiExplanation,
+        fetchAiStatus,
+        triggerAiBackfill,
       }}
     >
       {children}

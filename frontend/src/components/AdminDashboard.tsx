@@ -9,9 +9,12 @@ import {
   Eye,
   FileText,
   Flag,
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck,
   Users,
@@ -52,7 +55,39 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
     createDepartment,
     createCourse,
     deleteCourse,
+    fetchAiStatus,
+    triggerAiBackfill,
   } = usePlatform();
+
+  const [aiStatus, setAiStatus] = useState<{
+    enabled: boolean;
+    configured: boolean;
+    dailyRequestsUsed: number;
+    dailyMaxRequests: number;
+    dailyTokensUsed: number;
+    queuedJobs: number;
+  } | null>(null);
+  const [isBackfilling, setIsBackfilling] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{ success: boolean; message: string } | null>(null);
+
+  const loadAiStatus = async () => {
+    const status = await fetchAiStatus();
+    setAiStatus(status);
+  };
+
+  useEffect(() => {
+    loadAiStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleRunBackfill = async () => {
+    setIsBackfilling(true);
+    setAiFeedback(null);
+    const res = await triggerAiBackfill(10);
+    setIsBackfilling(false);
+    setAiFeedback({ success: res.success, message: res.message });
+    await loadAiStatus();
+  };
 
   const [activeTab, setActiveTab] = useState<AdminTab>('ANALYTICS');
   const [userSearch, setUserSearch] = useState('');
@@ -192,6 +227,77 @@ export function AdminDashboard({ onPreviewUpload }: AdminDashboardProps) {
                 {overview.coursesWithPastQuestion} of {overview.totalCourses} courses covered
               </p>
             </div>
+          </div>
+
+          {/* AI Study Pipeline Control Card */}
+          <div className="rounded-2xl border border-futa-200 bg-gradient-to-r from-futa-50/70 via-white to-indigo-50/50 p-5 shadow-sm">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-futa-700 text-white">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <h3 className="text-sm font-bold text-slate-900">AI Study Pipeline (P0–P2)</h3>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                      aiStatus?.enabled
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {aiStatus ? (aiStatus.enabled ? 'Active' : 'Disabled') : 'Loading...'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600">
+                  {aiStatus ? (
+                    <>
+                      Today: <strong>{aiStatus.dailyRequestsUsed}</strong> /{' '}
+                      {aiStatus.dailyMaxRequests} requests •{' '}
+                      <strong>{aiStatus.dailyTokensUsed.toLocaleString()}</strong> tokens •{' '}
+                      <strong>{aiStatus.queuedJobs}</strong> queued job(s)
+                    </>
+                  ) : (
+                    'Checking AI service status...'
+                  )}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadAiStatus}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  disabled={isBackfilling || !aiStatus?.enabled}
+                  onClick={handleRunBackfill}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-futa-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-futa-800 disabled:opacity-50"
+                >
+                  {isBackfilling ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {isBackfilling ? 'Queueing...' : 'Process Existing Papers'}
+                </button>
+              </div>
+            </div>
+
+            {aiFeedback && (
+              <div
+                className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                  aiFeedback.success
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                {aiFeedback.message}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
