@@ -271,6 +271,9 @@ interface PlatformContextValue {
   flagAiExplanation: (
     explanationId: string,
   ) => Promise<{ success: boolean; message: string; flagCount?: number; status?: string }>;
+  regenerateAiExplanation: (
+    explanationId: string,
+  ) => Promise<{ success: boolean; explanation?: QuestionExplanation; message?: string }>;
   fetchAiStatus: () => Promise<{
     enabled: boolean;
     configured: boolean;
@@ -1328,6 +1331,33 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     [apiFetch],
   );
 
+  const regenerateAiExplanation = useCallback(
+    async (
+      explanationId: string,
+    ): Promise<{ success: boolean; explanation?: QuestionExplanation; message?: string }> => {
+      try {
+        const res = await apiFetch(`/ai/admin/explanations/${explanationId}/regenerate`, {
+          method: 'POST',
+        });
+        if (!res.ok) {
+          return {
+            success: false,
+            message: await extractErrorMessage(res, 'Could not regenerate explanation.'),
+          };
+        }
+        const data = await res.json();
+        return {
+          success: true,
+          explanation: data.explanation,
+          message: data.message,
+        };
+      } catch {
+        return { success: false, message: 'Network error while regenerating explanation.' };
+      }
+    },
+    [apiFetch],
+  );
+
   const fetchAiStatus = useCallback(async () => {
     try {
       const res = await apiFetch('/ai/status');
@@ -1425,6 +1455,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         fetchCourseRepeatedTopics,
         explainAiQuestion,
         flagAiExplanation,
+        regenerateAiExplanation,
         fetchAiStatus,
         triggerAiBackfill,
       }}

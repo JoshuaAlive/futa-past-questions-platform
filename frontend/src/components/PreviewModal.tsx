@@ -8,6 +8,7 @@ import {
   FileText,
   Flag,
   Loader2,
+  RefreshCw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -283,7 +284,14 @@ function SolutionMarkdown({ content }: { content: string }) {
 }
 
 export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewModalProps) {
-  const { fetchUploadAiArtifact, explainAiQuestion, flagAiExplanation } = usePlatform();
+  const {
+    currentUser,
+    fetchUploadAiArtifact,
+    explainAiQuestion,
+    flagAiExplanation,
+    regenerateAiExplanation,
+  } = usePlatform();
+  const isAdmin = currentUser?.role === 'ADMIN';
   const [aiArtifact, setAiArtifact] = useState<UploadAiArtifact | null>(null);
   const [activeTab, setActiveTab] = useState<'DOCUMENT' | 'AI_SUMMARY'>('DOCUMENT');
   const [explanations, setExplanations] = useState<
@@ -364,6 +372,29 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
         };
       });
     }
+  };
+
+  const handleRegenerateExplanation = async (questionNumber: string, explanationId: string) => {
+    if (loadingExplain[questionNumber]) return;
+    setLoadingExplain((prev) => ({ ...prev, [questionNumber]: true }));
+    setExplainErrors((prev) => ({ ...prev, [questionNumber]: '' }));
+    setFlagMessages((prev) => ({ ...prev, [questionNumber]: '' }));
+
+    const res = await regenerateAiExplanation(explanationId);
+    setLoadingExplain((prev) => ({ ...prev, [questionNumber]: false }));
+
+    if (!res.success || !res.explanation) {
+      setExplainErrors((prev) => ({
+        ...prev,
+        [questionNumber]: res.message || 'Unable to regenerate explanation.',
+      }));
+      return;
+    }
+
+    setExplanations((prev) => ({
+      ...prev,
+      [questionNumber]: { data: res.explanation!, cached: false },
+    }));
   };
 
   return (
@@ -528,18 +559,39 @@ export function PreviewModal({ upload, onClose, onDownload, onReport }: PreviewM
                                   </span>
                                 )}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleFlagExplanation(q.number, explanations[q.number].data.id)
-                                }
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
-                              >
-                                <Flag className="h-3 w-3" />
-                                {explanations[q.number].data.status === 'FLAGGED'
-                                  ? 'Flagged for review'
-                                  : 'Flag incorrect'}
-                              </button>
+                              <div className="flex items-center gap-1">
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(loadingExplain[q.number])}
+                                    onClick={() =>
+                                      handleRegenerateExplanation(
+                                        q.number,
+                                        explanations[q.number].data.id,
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-futa-700 transition hover:bg-futa-100 disabled:opacity-50"
+                                    title="Regenerate this solution with the latest AI prompt and reasoning model"
+                                  >
+                                    <RefreshCw
+                                      className={`h-3 w-3 ${loadingExplain[q.number] ? 'animate-spin' : ''}`}
+                                    />
+                                    {loadingExplain[q.number] ? 'Regenerating...' : 'Regenerate'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleFlagExplanation(q.number, explanations[q.number].data.id)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-rose-50 hover:text-rose-700"
+                                >
+                                  <Flag className="h-3 w-3" />
+                                  {explanations[q.number].data.status === 'FLAGGED'
+                                    ? 'Flagged for review'
+                                    : 'Flag incorrect'}
+                                </button>
+                              </div>
                             </div>
                             <div className="rounded-lg bg-white/80 p-3 ring-1 ring-futa-100">
                               <SolutionMarkdown
