@@ -59,6 +59,7 @@ export interface QuestionExplanationInput {
   semester: string;
   questionNumber: string;
   questionText: string;
+  relatedContext?: string;
   topics: string[];
   useReasoningModel?: boolean;
 }

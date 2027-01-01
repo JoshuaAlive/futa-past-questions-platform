@@ -82,10 +82,36 @@ function renderInlineFormatting(raw: string): React.ReactNode {
   });
 }
 
+function sanitizeSvg(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().includes('<svg')) return '';
+  return trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/xlink:href\s*=\s*("[^"]*"|'[^']*')/gi, '')
+    .replace(/href\s*=\s*("https?:[^"]*"|'https?:[^']*')/gi, '');
+}
+
+function parseTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
+}
+
+function isTableSeparatorRow(line: string): boolean {
+  return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim());
+}
+
 function SolutionMarkdown({ content }: { content: string }) {
   const lines = content.split(/\r?\n/);
   const elements: React.ReactNode[] = [];
   let listItems: string[] = [];
+  let i = 0;
 
   const flushList = (keyPrefix: string) => {
     if (listItems.length === 0) return;
@@ -101,42 +127,156 @@ function SolutionMarkdown({ content }: { content: string }) {
     listItems = [];
   };
 
-  lines.forEach((rawLine, idx) => {
+  while (i < lines.length) {
+    const rawLine = lines[i];
     const line = rawLine.trim();
+
+    // 1. Fenced code block or SVG diagram (```lang ... ```)
+    if (line.startsWith('```')) {
+      flushList(`code-${i}`);
+      const lang = line.slice(3).trim().toLowerCase();
+      const blockLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        blockLines.push(lines[i]);
+        i += 1;
+      }
+      i += 1; // skip closing fence
+      const blockContent = blockLines.join('\n').trim();
+
+      if (lang === 'svg' || (blockContent.startsWith('<svg') && blockContent.includes('</svg>'))) {
+        const safeSvg = sanitizeSvg(blockContent);
+        if (safeSvg) {
+          elements.push(
+            <div
+              key={`svg-${i}`}
+              className="my-2 overflow-x-auto rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
+            >
+              <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-futa-700">
+                Diagram
+              </p>
+              <div
+                className="flex justify-center [&_svg]:max-h-[420px] [&_svg]:max-w-full"
+                dangerouslySetInnerHTML={{ __html: safeSvg }}
+              />
+            </div>,
+          );
+          continue;
+        }
+      }
+
+      elements.push(
+        <div
+          key={`code-${i}`}
+          className="my-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-950 text-slate-100 shadow-sm"
+        >
+          {lang && (
+            <div className="border-b border-slate-800 bg-slate-900 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {lang}
+            </div>
+          )}
+          <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed">
+            <code>{blockContent}</code>
+          </pre>
+        </div>,
+      );
+      continue;
+    }
+
+    // 2. Markdown table (| a | b | followed by |---|---|)
+    if (line.includes('|') && i + 1 < lines.length && isTableSeparatorRow(lines[i + 1])) {
+      flushList(`tbl-${i}`);
+      const headers = parseTableRow(line);
+      i += 2; // skip header + separator
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes('|') && lines[i].trim() !== '') {
+        rows.push(parseTableRow(lines[i]));
+        i += 1;
+      }
+
+      elements.push(
+        <div
+          key={`tbl-${i}`}
+          className="my-2 overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"
+        >
+          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+            <thead className="bg-futa-50">
+              <tr>
+                {headers.map((h, hIdx) => (
+                  <th
+                    key={hIdx}
+                    className="whitespace-nowrap px-3 py-2 text-[11px] font-bold text-futa-950"
+                  >
+                    {renderInlineFormatting(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 bg-white">
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+                  {headers.map((_, cIdx) => (
+                    <td
+                      key={cIdx}
+                      className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-slate-800"
+                    >
+                      {renderInlineFormatting(row[cIdx] ?? '')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
+    // 3. Skip stray lone backtick fence leftovers
+    if (line === '`') {
+      i += 1;
+      continue;
+    }
+
     if (!line) {
-      flushList(`empty-${idx}`);
-      return;
+      flushList(`empty-${i}`);
+      i += 1;
+      continue;
     }
     if (/^---+$/.test(line)) {
-      flushList(`hr-${idx}`);
-      elements.push(<hr key={`hr-${idx}`} className="my-2 border-futa-100" />);
-      return;
+      flushList(`hr-${i}`);
+      elements.push(<hr key={`hr-${i}`} className="my-2 border-futa-100" />);
+      i += 1;
+      continue;
     }
     if (/^#{1,4}\s+/.test(line)) {
-      flushList(`h-${idx}`);
+      flushList(`h-${i}`);
       const heading = line.replace(/^#{1,4}\s+/, '');
       elements.push(
         <h5
-          key={`h-${idx}`}
+          key={`h-${i}`}
           className="pt-1.5 text-xs font-extrabold uppercase tracking-wide text-futa-900"
         >
           {cleanMathText(heading)}
         </h5>,
       );
-      return;
+      i += 1;
+      continue;
     }
     if (/^[-*]\s+/.test(line)) {
       listItems.push(line.replace(/^[-*]\s+/, ''));
-      return;
+      i += 1;
+      continue;
     }
 
-    flushList(`p-${idx}`);
+    flushList(`p-${i}`);
     elements.push(
-      <p key={`p-${idx}`} className="text-xs leading-relaxed text-slate-800">
+      <p key={`p-${i}`} className="text-xs leading-relaxed text-slate-800">
         {renderInlineFormatting(line)}
       </p>,
     );
-  });
+    i += 1;
+  }
 
   flushList('end');
   return <div className="space-y-1.5">{elements}</div>;

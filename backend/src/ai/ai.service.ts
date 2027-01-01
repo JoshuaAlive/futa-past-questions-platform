@@ -855,6 +855,25 @@ export class AiService {
       );
     }
 
+    // Gather sibling sub-questions (e.g. for "1b" or "1c", include "1a" and other parts of Q1)
+    // so prompts like "Draw the flowchart of the Algorithm" or "Write a C# program to implement the Algorithm"
+    // always have the exact algorithm/table/context from the same exam question.
+    const mainNumberMatch = matchedQuestion.number.trim().match(/^(\d+)/);
+    const relatedParts = mainNumberMatch
+      ? parsedQuestions.filter((q) => {
+          if (q.number.trim().toLowerCase() === matchedQuestion.number.trim().toLowerCase()) {
+            return false;
+          }
+          const siblingMatch = q.number.trim().match(/^(\d+)/);
+          return siblingMatch?.[1] === mainNumberMatch[1];
+        })
+      : [];
+
+    const relatedContext =
+      relatedParts.length > 0
+        ? relatedParts.map((q) => `Q${q.number}: ${q.text}`).join('\n')
+        : undefined;
+
     const result = await this.gemini.explainQuestion({
       courseCode: upload.course.code,
       courseName: upload.course.name,
@@ -862,6 +881,7 @@ export class AiService {
       semester: upload.semester,
       questionNumber: matchedQuestion.number,
       questionText: matchedQuestion.text,
+      relatedContext,
       topics: matchedQuestion.topics || [],
       useReasoningModel,
     });
