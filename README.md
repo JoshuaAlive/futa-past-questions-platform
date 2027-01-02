@@ -86,3 +86,9 @@ The Next.js web app runs on `http://localhost:3000`.
 ### Portals & Routes
 - **Student & Class Rep Portal**: `http://localhost:3000/` (Sign In / Sign Up first; Class Reps automatically see **Upload Materials** once approved)
 - **Admin Portal**: `http://localhost:3000/admin` (Strictly isolated for `ADMIN` users; configured via `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `backend/.env`)
+
+### Live Deployment & Hosting Note
+- **Live App**: `https://futa-studyhub.vercel.app`
+- **Backend API**: `https://futa-past-questions-platform.onrender.com`
+
+> **Hosting Note:** The backend API is currently deployed on Render's free tier, which spins down after periods of inactivity. If the live demo takes 30–60 seconds to respond on your first visit, the server is simply waking up—subsequent requests will load quickly.
